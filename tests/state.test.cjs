@@ -273,6 +273,14 @@ test('pricing: chat-size fill and gauge zones',()=>{
   assert.equal(pricing.zoneOf(0.21,pricing.COST_ZONES),'red');
   assert.equal(pricing.contextFill('claude-sonnet-5-5',{inputTokens:5000,outputTokens:1}).tokens,5000,'old replies fall back to total input');
 });
+test('model guide: every priced model has a label, speed and best-for; typical reply math',()=>{
+  for (const [id,p] of Object.entries(pricing.PRICES)) {
+    assert.ok(p.label && p.speed && p.bestFor, id+' needs label, speed, bestFor');
+    assert.ok(p.input > 0 && p.output > 0 && p.window > 0, id+' needs prices and window');
+  }
+  near(pricing.typicalCost(pricing.PRICES['claude-sonnet-5-5']), (30_000*2 + 1_000*10)/1e6);
+  near(pricing.typicalCost(pricing.PRICES['gpt-6-astra']), (30_000*10 + 1_000*50)/1e6);
+});
 test('spend totals: today counts new replies across projects, skips human messages, flags unpriced',()=>{
   const before = usage.usageTotal('today');
   const p1 = db.createProject('Spend scratch A'), p2 = db.createProject('Spend scratch B');

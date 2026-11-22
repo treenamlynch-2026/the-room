@@ -4,6 +4,10 @@ import type { AgentId, CanonEntry, Message, ProjectState } from "@/lib/types";
 import { api } from "./api";
 import { AGENT_LABEL, Btn, Dot, Toggle, excerpt } from "./ui";
 import { AgentGauges } from "./Usage";
+import { fmtUsd, priceFor, typicalCost } from "@/lib/pricing";
+
+/** Model dropdown text: id plus speed and typical-reply cost when the price is on file. */
+const optLabel = (id: string) => { const p = priceFor(id); return p ? `${id} · ${p.speed} · ~${fmtUsd(typicalCost(p))}/reply` : id; };
 
 export type Tab = "canon" | "files" | "decisions" | "agents";
 const TABS: { id: Tab; label: string }[] = [
@@ -12,7 +16,8 @@ const TABS: { id: Tab; label: string }[] = [
 
 const input = "w-full rounded-lg border border-line2 bg-panel px-2.5 py-2 text-sm text-ink outline-none focus:border-human";
 
-export function Brain({ state, tab, setTab, reload, onStop, onRetry, editCanonId, clearEditCanon }: {
+export function Brain({ state, tab, setTab, reload, onStop, onRetry, editCanonId, clearEditCanon, onCompareModels }: {
+  onCompareModels?: () => void;
   state: ProjectState; tab: Tab; setTab: (t: Tab) => void; reload: () => Promise<void>;
   onStop: (m: Message) => void; onRetry: (m: Message) => void;
   editCanonId: string | null; clearEditCanon: () => void;
@@ -33,7 +38,7 @@ export function Brain({ state, tab, setTab, reload, onStop, onRetry, editCanonId
         {tab === "canon" && <CanonTab state={state} reload={reload} editId={editCanonId} clearEdit={clearEditCanon} />}
         {tab === "files" && <FilesTab state={state} reload={reload} />}
         {tab === "decisions" && <DecisionsTab state={state} reload={reload} />}
-        {tab === "agents" && <AgentsTab state={state} reload={reload} onStop={onStop} onRetry={onRetry} />}
+        {tab === "agents" && <AgentsTab state={state} reload={reload} onStop={onStop} onRetry={onRetry} onCompareModels={onCompareModels} />}
       </div>
     </div>
   );
@@ -208,7 +213,7 @@ function DecisionsTab({ state, reload }: { state: ProjectState; reload: () => Pr
   );
 }
 
-function AgentsTab({ state, reload, onStop, onRetry }: { state: ProjectState; reload: () => Promise<void>; onStop: (m: Message) => void; onRetry: (m: Message) => void }) {
+function AgentsTab({ state, reload, onStop, onRetry, onCompareModels }: { state: ProjectState; reload: () => Promise<void>; onStop: (m: Message) => void; onRetry: (m: Message) => void; onCompareModels?: () => void }) {
   const [models, setModels] = useState<Record<AgentId, string[]> | null>(null);
   const [sumBusy, setSumBusy] = useState(false);
   const [sumErr, setSumErr] = useState("");
@@ -245,14 +250,18 @@ function AgentsTab({ state, reload, onStop, onRetry }: { state: ProjectState; re
             <div className="text-[13px] text-ink2">
               {live ? `${job}: “${excerpt(trigger?.content || "", 60)}”` : last ? `Last: ${excerpt(last.content || last.error || "", 60)}` : "No messages yet"}
             </div>
+            {onCompareModels && (
+              <button type="button" onClick={onCompareModels} className="self-start text-xs text-human underline-offset-2 hover:underline"
+                title="Price, speed and what each model is best for">Compare models ›</button>
+            )}
             <label className="text-xs text-mute">Everyday model
               <select className={input} value={cur} onChange={(e) => setModel(a === "chatgpt" ? "modelChatgpt" : "modelClaude", e.target.value)}>
-                {opts(cur).map((o) => <option key={o} value={o}>{o}</option>)}
+                {opts(cur).map((o) => <option key={o} value={o}>{optLabel(o)}</option>)}
               </select>
             </label>
             <label className="text-xs text-mute">Deep model (Deep button / Deep review)
               <select className={input} value={curDeep} onChange={(e) => setModel(a === "chatgpt" ? "modelChatgptDeep" : "modelClaudeDeep", e.target.value)}>
-                {opts(curDeep).map((o) => <option key={o} value={o}>{o}</option>)}
+                {opts(curDeep).map((o) => <option key={o} value={o}>{optLabel(o)}</option>)}
               </select>
             </label>
             <AgentGauges agent={a} messages={msgs} />

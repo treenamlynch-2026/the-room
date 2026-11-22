@@ -16,14 +16,26 @@ export type Price = {
   window: number;
   /** OpenAI: requests over this many input tokens bill input/cache at 2x and output at 1.5x. */
   longContextOver?: number;
+  /** Display name, the provider's own speed rating, and what it's best for in plain words (from the model pages). */
+  label: string;
+  speed: string;
+  bestFor: string;
 };
 
 export const PRICES: Record<string, Price> = {
-  "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1_000_000 },
-  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, window: 1_000_000 },
-  "gpt-6.1-sol": { provider: "openai", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, window: 1_050_000, longContextOver: 272_000 },
-  "gpt-6-astra": { provider: "openai", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, window: 1_050_000, longContextOver: 272_000 },
+  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, window: 1_000_000,
+    label: "Claude Sonnet 5.5", speed: "Fast", bestFor: "Everyday work: chat, writing, code, data. Best mix of speed and smarts." },
+  "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, window: 1_000_000,
+    label: "Claude Opus 5.5", speed: "Moderate", bestFor: "Long, hard jobs: big code changes, complex systems, long agent work." },
+  "gpt-6.1-sol": { provider: "openai", input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, window: 1_050_000, longContextOver: 272_000,
+    label: "GPT-6.1 Sol", speed: "Fast", bestFor: "Hard coding and professional work, for much less than Astra." },
+  "gpt-6-astra": { provider: "openai", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, window: 1_050_000, longContextOver: 272_000,
+    label: "GPT-6 Astra", speed: "Fast", bestFor: "The hardest jobs: deep reasoning, research, big documents. Costs 5× Sol." },
 };
+
+/** Cost of a "typical" Room reply on a model: reads 30K tokens (nothing cached), writes 1K. For comparing models. */
+export const TYPICAL = { read: 30_000, write: 1_000 } as const;
+export const typicalCost = (p: Price) => (TYPICAL.read * p.input + TYPICAL.write * p.output) / 1e6;
 
 const KEYS = Object.keys(PRICES).sort((a, b) => b.length - a.length);
 
@@ -78,5 +90,5 @@ export function fmtUsd(n: number): string {
 }
 
 export function fmtTokens(n: number): string {
-  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n);
+  return n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n);
 }

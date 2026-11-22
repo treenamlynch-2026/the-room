@@ -8,7 +8,9 @@ import { useBuildWatch } from "./useBuildWatch";
 import { FoldersDialog } from "./Folders";
 import { TaskPanel, openTaskCount } from "./Tasks";
 import { SpendBadge } from "./Usage";
-import { AGENT_LABEL, Btn, CopyBtn, Dot, Icon, IconBtn, NAME, OTHER, Resizer, excerpt, fmtTime } from "./ui";
+import { MoreMenu } from "./MoreMenu";
+import { ModelsDialog } from "./ModelsDialog";
+import { AGENT_LABEL, Btn, Dot, Icon, IconBtn, NAME, OTHER, Resizer, excerpt, fmtTime } from "./ui";
 
 const LEFT_W = 232, RIGHT_W = 330;
 
@@ -51,6 +53,7 @@ export default function Room() {
   const [route, setRoute] = useState<Route>("both");
   const [drawer, setDrawer] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [needsFolders, setNeedsFolders] = useState(false);
   useEffect(() => { api<{ needsSetup: boolean }>("/api/settings/folders").then((d) => setNeedsFolders(d.needsSetup)).catch(() => {}); }, []);
   const [brainSheet, setBrainSheet] = useState(false);
@@ -455,7 +458,7 @@ export default function Room() {
 
   const brain = state && (
     <Brain state={state} tab={tab} setTab={setTab} reload={reload} onStop={actions.stop} onRetry={actions.retry}
-      editCanonId={editCanonId} clearEditCanon={() => setEditCanonId(null)} />
+      editCanonId={editCanonId} clearEditCanon={() => setEditCanonId(null)} onCompareModels={() => setModelsOpen(true)} />
   );
 
   return (
@@ -513,18 +516,12 @@ export default function Room() {
               </button>
             ))}
           </div>
-          <button onClick={hardReset} disabled={resetting}
-            title="Hard reset: stop running replies, reconnect both AIs (re-reads API keys), clear this browser's stale Room state and reload"
-            className="inline-flex h-10 items-center rounded-lg border border-[#6B2A2A] px-3 text-xs font-medium text-[#F2B8B8] hover:bg-[#241414] disabled:opacity-50">
-            {resetting ? "Resetting…" : "Hard reset"}
-          </button>
           <button onClick={() => setFoldersOpen(true)} title="Choose the folders the AIs can read, and the Room folder they can write in"
             className={`inline-flex h-10 items-center rounded-lg border px-3 text-xs font-medium hover:bg-[#1C2533] ${needsFolders ? "border-[#6B2A2A] text-[#F2B8B8]" : "border-line2 text-[#B4BDC9]"}`}>
             Folders{needsFolders ? " ●" : ""}
           </button>
-          <CopyBtn label="Copy latest" title="Copy your last message and every reply after it, with speaker names" text={latestRound} />
-          <IconBtn label="Search conversation" onClick={() => setSearchOpen((v) => !v)}>{Icon.search}</IconBtn>
-          {pid && <a href={`/api/projects/${pid}/export`} className="hidden h-10 items-center rounded-lg border border-line2 px-3 text-xs font-medium text-[#B4BDC9] hover:bg-[#1C2533] sm:inline-flex">Export .md</a>}
+          <MoreMenu onModels={() => setModelsOpen(true)} onSearch={() => setSearchOpen(true)} latestRound={latestRound}
+            exportHref={pid ? `/api/projects/${pid}/export` : null} onHardReset={hardReset} resetting={resetting} />
           <IconBtn label="Open project brain" onClick={() => setBrainSheet(true)} className="xl:hidden">{Icon.brain}</IconBtn>
         </header>
 
@@ -535,12 +532,17 @@ export default function Room() {
           </div>
         )}
         {foldersOpen && <FoldersDialog onClose={() => setFoldersOpen(false)} onSaved={(d) => setNeedsFolders(d.needsSetup)} />}
+        {modelsOpen && <ModelsDialog project={state?.project ?? null} onClose={() => setModelsOpen(false)} />}
 
         {searchOpen && (
           <div className="border-b border-line bg-shell px-4 py-3 md:px-8">
             <label htmlFor="search" className="sr-only">Search this project</label>
-            <input id="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search this project’s conversation…"
-              className="w-full rounded-lg border border-line2 bg-panel px-3 py-2 text-sm outline-none focus:border-human" />
+            <div className="flex gap-2">
+              <input id="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search this project’s conversation…"
+                onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearchOpen(false); } }}
+                className="w-full rounded-lg border border-line2 bg-panel px-3 py-2 text-sm outline-none focus:border-human" />
+              <Btn onClick={() => setSearchOpen(false)}>Close</Btn>
+            </div>
             {q && (
               <div className="mt-2 max-h-64 overflow-y-auto">
                 {results.length === 0 && <p className="text-xs text-mute">No matches.</p>}
