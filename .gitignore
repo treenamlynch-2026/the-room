@@ -1,0 +1,17 @@
+node_modules
+.next
+data
+.env
+.env.local
+next-env.d.ts
+*.tsbuildinfo
+
+*.log
+.security-test/
+Claude outputs/
+
+# Local folder paths for the AIs' tools (private)
+room.config.json
+
+# Local dev notes (not for the public repo)
+OVERNIGHT-FIXES.md

@@ -1,0 +1,5 @@
+{
+  "_comment": "You normally never edit this: pick folders in the app (Folders button), which writes room.config.json (kept out of git). readFolders = folders the AIs may look at (read-only). workspace = the Room folder they read and write (it gets Shared, your folder and one per AI). The Room's own code folder is always readable.",
+  "readFolders": ["C:\\path\\to\\reference-files"],
+  "workspace": "C:\\path\\to\\room-folder"
+}
