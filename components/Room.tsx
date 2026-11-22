@@ -62,6 +62,31 @@ export default function Room() {
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const [editCanonId, setEditCanonId] = useState<string | null>(null);
   const [newName, setNewName] = useState<string | null>(null);
+  /** Project switcher dropdown under the header title. */
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback((refocus = false) => {
+    setMenuOpen(false); setNewName(null);
+    if (refocus) menuBtnRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const down = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) closeMenu(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); closeMenu(true); } };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
+  }, [menuOpen, closeMenu]);
+  /** Arrow keys move between menu items (Tab also works). */
+  const menuKeys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem], [role=menu] input"));
+    if (!items.length) return;
+    e.preventDefault();
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+  };
   const [deep, setDeep] = useState(false);
   const [pending, setPending] = useState<{ id: string; name: string; kind: string; note: string | null }[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -369,7 +394,7 @@ export default function Room() {
     const name = newName?.trim();
     if (!name) { setNewName(null); return; }
     const p = await api<Project>("/api/projects", { body: { name } });
-    setNewName(null); await loadProjects(); setPid(p.id); setDrawer(false);
+    setNewName(null); setMenuOpen(false); await loadProjects(); setPid(p.id); setDrawer(false);
   };
 
   /** Last human message + all replies after it, prefixed "Name: ", for pasting into another session. */
@@ -390,28 +415,39 @@ export default function Room() {
         <span className="flex-1 text-[15px] font-bold tracking-wide">The Room</span>
         <IconBtn label="Collapse projects" onClick={() => setLeftCollapsed(true)} className="hidden lg:flex">{Icon.left}</IconBtn>
       </div>
-      <div className="px-3 pb-1.5 font-mono text-[11px] uppercase tracking-wider text-[#8893A2]">Projects</div>
+      <div className="min-h-0 flex-1" />
+    </nav>
+  );
+
+  const projectMenu = menuOpen && (
+    <div role="menu" aria-label="Projects" onKeyDown={menuKeys}
+      className="absolute left-0 top-full z-30 mt-1.5 flex max-h-[70vh] w-[min(340px,calc(100vw-6rem))] flex-col rounded-xl border border-line2 bg-shell p-1.5 shadow-2xl shadow-black/60">
+      <div className="px-2.5 pb-1 pt-1 font-mono text-[11px] uppercase tracking-wider text-[#8893A2]">Projects</div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {projects.map((p) => (
-          <button key={p.id} onClick={() => { setPid(p.id); setDrawer(false); }}
-            className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${p.id === pid ? "bg-[#1C2533] text-ink" : "text-[#B4BDC9] hover:bg-[#151C26]"}`}>
+          <button key={p.id} type="button" role="menuitem" aria-current={p.id === pid ? "true" : undefined}
+            onClick={() => { setPid(p.id); closeMenu(); }}
+            className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-human ${p.id === pid ? "bg-[#1C2533] text-ink" : "text-[#B4BDC9] hover:bg-[#151C26]"}`}>
             <Dot className={p.id === pid ? "bg-[#5B9BF0]" : "bg-[#3A4658]"} />
-            <span className="flex-1 truncate">{p.name}</span>
+            <span className="min-w-0 flex-1 truncate">{p.name}</span>
             {p.status !== "active" && <span className="font-mono text-[10px] text-mute">{p.status}</span>}
           </button>
         ))}
       </div>
-      {newName !== null ? (
-        <form onSubmit={(e) => { e.preventDefault(); createProject(); }} className="flex gap-1.5 px-1">
-          <label htmlFor="newproj" className="sr-only">Project name</label>
-          <input id="newproj" autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Project name"
-            className="min-w-0 flex-1 rounded-lg border border-line2 bg-panel px-2.5 py-2 text-sm outline-none focus:border-human" />
-          <Btn tone="human" onClick={createProject} className="h-10">Add</Btn>
-        </form>
-      ) : (
-        <button onClick={() => setNewName("")} className="min-h-10 rounded-lg px-3 text-left text-sm font-medium text-human hover:bg-[#151C26]">+ New project</button>
-      )}
-    </nav>
+      <div className="mt-1 border-t border-line pt-1.5">
+        {newName !== null ? (
+          <form onSubmit={(e) => { e.preventDefault(); createProject(); }} className="flex gap-1.5">
+            <label htmlFor="newproj" className="sr-only">Project name</label>
+            <input id="newproj" autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Project name"
+              className="min-w-0 flex-1 rounded-lg border border-line2 bg-panel px-2.5 py-2 text-sm outline-none focus:border-human" />
+            <Btn tone="human" onClick={createProject} className="h-10">Add</Btn>
+          </form>
+        ) : (
+          <button type="button" role="menuitem" onClick={() => setNewName("")}
+            className="min-h-10 w-full rounded-lg px-2.5 text-left text-sm font-medium text-human outline-none hover:bg-[#151C26] focus-visible:ring-1 focus-visible:ring-human">+ New project</button>
+        )}
+      </div>
+    </div>
   );
 
   const brain = state && (
@@ -437,16 +473,25 @@ export default function Room() {
       </aside>
       {drawer && (
         <div className="fixed inset-0 z-40 lg:hidden">
-          <button aria-label="Close projects" className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} />
+          <button aria-label="Close tasks" className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} />
           <aside className="absolute inset-y-0 left-0 w-[300px] border-r border-line2 bg-shell">{projectList}</aside>
         </div>
       )}
 
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-8">
-          <IconBtn label="Open projects" onClick={() => setDrawer(true)} className="lg:hidden">{Icon.menu}</IconBtn>
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-lg font-semibold">{state?.project.name || " "}</h1>
+          <IconBtn label="Open tasks" onClick={() => setDrawer(true)} className="lg:hidden">{Icon.menu}</IconBtn>
+          {/* min width: on narrow screens the header buttons wrap to a second row instead of squeezing the title to nothing */}
+          <div ref={menuRef} className="relative min-w-[9rem] flex-1">
+            <h1 className="min-w-0 text-lg font-semibold">
+              <button ref={menuBtnRef} type="button" aria-haspopup="menu" aria-expanded={menuOpen} title="Switch project"
+                onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
+                className="-mx-1.5 flex max-w-full items-center gap-1.5 rounded-lg px-1.5 text-left hover:bg-[#151C26] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-human">
+                <span className="truncate">{state?.project.name || " "}</span>
+                <span aria-hidden className="shrink-0 text-sm text-mute">▾</span>
+              </button>
+            </h1>
+            {projectMenu}
             <div className="flex flex-wrap gap-x-3 text-xs text-mute">
               {(["chatgpt", "claude"] as AgentId[]).map((a) => (
                 <span key={a} className={live(a) ? (a === "claude" ? "text-cl-l" : "text-gpt-l") : ""}>
