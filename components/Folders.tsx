@@ -48,7 +48,7 @@ export function FoldersDialog({ onClose, onSaved }: { onClose: () => void; onSav
               {reads.length === 0 && <li className="text-xs text-mute">None yet.</li>}
               {reads.map((r) => (
                 <li key={r} className="flex items-center gap-2 rounded-lg border border-line2 px-2 py-1">
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs">{r}</span>
+                  <span className="min-w-0 flex-1 break-all font-mono text-xs">{r}{/^[A-Za-z]:\\?$|^\/$/.test(r) && <span className="ml-2 font-sans text-[#F2B8B8]">Whole drive: the AIs can look at almost everything on it. Keys, passwords and app data stay hidden.</span>}</span>
                   <Btn onClick={() => setReads(reads.filter((x) => x !== r))}>Remove</Btn>
                 </li>
               ))}
@@ -91,9 +91,22 @@ function FolderPicker({ title, start, allowCreate, onPick, onCancel }: {
   const [l, setL] = useState<Listing | null>(null);
   const [err, setErr] = useState("");
   const [newName, setNewName] = useState("");
+  const [typed, setTyped] = useState("");
+  const [browsing, setBrowsing] = useState(false);
   const go = (p: string) => {
     setErr("");
-    api<Listing>(`/api/settings/browse?path=${encodeURIComponent(p)}`).then(setL).catch((e) => setErr(String(e.message || e)));
+    api<Listing>(`/api/settings/browse?path=${encodeURIComponent(p)}`)
+      .then((d) => { setL(d); setTyped(d.path); })
+      .catch((e) => setErr(String(e.message || e)));
+  };
+  /** Opens the computer's own folder window (Windows) through the local server, then lands the picker in the chosen folder. */
+  const browse = async () => {
+    setErr(""); setBrowsing(true);
+    try {
+      const r = await api<{ path: string }>("/api/settings/browse/native", { body: { start: l?.path || start || "" } });
+      if (r.path) go(r.path);
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setBrowsing(false); }
   };
   useEffect(() => { go(start || ""); }, [start]); // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => {
@@ -108,8 +121,14 @@ function FolderPicker({ title, start, allowCreate, onPick, onCancel }: {
         <Btn disabled={l?.parent === null} onClick={() => go(l?.parent ?? "")}>↑ Up</Btn>
         <Btn onClick={() => go("")}>Drives</Btn>
         {l?.home && <Btn onClick={() => go(l.home)}>Home</Btn>}
-        <span className="min-w-0 flex-1 break-all font-mono text-xs text-mute">{l ? l.path || "Drives" : ""}</span>
+        <Btn tone="human" disabled={browsing} onClick={browse}>{browsing ? "Waiting for the folder window…" : "Browse…"}</Btn>
       </div>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) go(typed.trim()); }}>
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Folder path"
+          placeholder="Paste a folder path, e.g. C:\Users\you\Documents"
+          className="min-w-0 flex-1 rounded-lg border border-line2 bg-panel px-2 py-1 font-mono text-xs outline-none focus:border-human" />
+        <Btn onClick={() => typed.trim() && go(typed.trim())} disabled={!typed.trim()}>Go</Btn>
+      </form>
       <ul className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-line2">
         {!l && !err && <li className="px-3 py-2 text-xs text-mute">Loading…</li>}
         {l?.dirs.length === 0 && <li className="px-3 py-2 text-xs text-mute">No folders inside.</li>}

@@ -18,6 +18,11 @@ export const ROOM_ROOT = "Room";
 export const CODE_ROOT = "Room Code";
 /** Inside Room Code these are never shown or readable: keys, conversations, local paths, build output. */
 export const CODE_HIDDEN = /^(\.env.*|data|node_modules|\.git|\.next|room\.config\.json|.*\.log|.*\.db.*|Claude outputs)$/i;
+/**
+ * Hidden in EVERY folder the AIs can read, whatever the owner picked (even a whole drive):
+ * keys, passwords, browser/app data, system folders.
+ */
+export const ALWAYS_HIDDEN = /^(\.env.*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git-credentials|\.npmrc|\.netrc|AppData|Application Data|Local Settings|\$Recycle\.Bin|System Volume Information|Windows|pagefile\.sys|hiberfil\.sys|swapfile\.sys|.*\.(pem|key|pfx|p12|kdbx|ppk)|id_(rsa|dsa|ecdsa|ed25519).*|credentials(\.json)?|secrets?(\.json|\.ya?ml)?)$/i;
 export const SHARED = "Shared";
 
 export const CONFIG_PATH = () => path.resolve(process.env.ROOM_CONFIG || path.join(process.cwd(), "room.config.json"));

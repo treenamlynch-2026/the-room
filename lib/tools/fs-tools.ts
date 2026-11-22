@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream, type PDFObject } from "pdf-lib";
 import type { ToolCtx } from "../types";
-import { CODE_HIDDEN, ROOM_ROOT, SHARED, listRoots, memberFolder, roomSubfolders, type Root } from "./config";
+import { ALWAYS_HIDDEN, CODE_HIDDEN, ROOM_ROOT, SHARED, listRoots, memberFolder, roomSubfolders, type Root } from "./config";
 
 /**
  * Folder tools. Paths always start with a root name ("Room Code/...", "Room/Shared/...", or a read-only folder's name).
@@ -28,7 +28,21 @@ function isInside(root: string, target: string) {
   const r = path.relative(root, target);
   return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
 }
-const hiddenIn = (root: Root, rel: string) => root.kind === "code" && rel.split(/[\\/]/).some((seg) => CODE_HIDDEN.test(seg));
+/**
+ * Private paths: ALWAYS_HIDDEN anywhere; and the Room Code private bits (.env.local, data/, room.config.json…)
+ * however they are reached, e.g. through a read-only folder that contains the Room's own code folder.
+ */
+function hiddenAbs(abs: string): boolean {
+  const code = path.resolve(process.cwd());
+  if (isInside(code, abs) && path.relative(code, abs).split(/[\\/]/).some((seg) => CODE_HIDDEN.test(seg))) return true;
+  return false;
+}
+const hiddenIn = (root: Root, rel: string) => {
+  const segs = rel.split(/[\\/]/).filter(Boolean);
+  if (segs.some((seg) => ALWAYS_HIDDEN.test(seg))) return true;
+  if (root.kind === "code" && segs.some((seg) => CODE_HIDDEN.test(seg))) return true;
+  return hiddenAbs(path.resolve(root.path, ...segs));
+};
 
 function pickRoot(p: unknown): { root: Root; rest: string[]; roots: Root[] } {
   const roots = listRoots();
@@ -58,7 +72,7 @@ export function resolveInRoots(p: unknown): { abs: string; root: Root; rel: stri
   catch { throw new ToolError(`Not found: ${p}`); }
   if (!isInside(rootReal, real)) throw new ToolError(`Outside the allowed folders: ${p}`);
   const rel = path.relative(rootReal, real);
-  if (hiddenIn(root, rel)) throw new ToolError(`That part of Room Code is private (keys, conversations, build files): ${p}`);
+  if (hiddenIn(root, rel)) throw new ToolError(`That is private (keys, passwords, app data, or the Room's own conversations): ${p}`);
   return { abs: real, root, rel };
 }
 
