@@ -3,7 +3,20 @@ export type Author = "human" | AgentId | "system";
 export type RoutingMode = "single" | "parallel" | "review" | "handoff";
 export type MessageStatus = "queued" | "streaming" | "complete" | "error" | "stopped";
 
-export type Usage = { inputTokens: number; outputTokens: number };
+/**
+ * Token usage for one reply (summed over tool rounds). `inputTokens` is ALL input, cached or not.
+ * Optional fields exist only on replies saved after the token tracker was added; older replies are priced as uncached.
+ */
+export type Usage = {
+  inputTokens: number;
+  outputTokens: number;
+  /** Input read from the prompt cache (Anthropic cache_read_input_tokens / OpenAI cached_tokens). */
+  cacheReadTokens?: number;
+  /** Input written to the prompt cache (Anthropic cache_creation_input_tokens). */
+  cacheWriteTokens?: number;
+  /** Largest single-call input this reply sent: how full the model's context window got. */
+  contextTokens?: number;
+};
 
 export type Message = {
   id: string;

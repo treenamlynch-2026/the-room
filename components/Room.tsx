@@ -7,6 +7,7 @@ import { MessageView, type MsgActions } from "./MessageView";
 import { useBuildWatch } from "./useBuildWatch";
 import { FoldersDialog } from "./Folders";
 import { TaskPanel, openTaskCount } from "./Tasks";
+import { SpendBadge } from "./Usage";
 import { AGENT_LABEL, Btn, CopyBtn, Dot, Icon, IconBtn, NAME, OTHER, Resizer, excerpt, fmtTime } from "./ui";
 
 const LEFT_W = 232, RIGHT_W = 330;
@@ -502,6 +503,7 @@ export default function Room() {
               ))}
             </div>
           </div>
+          <SpendBadge refreshKey={`${state?.messages.filter((m) => m.status === "complete").length ?? 0}`} />
           <div role="group" aria-label="Layout" className="flex rounded-lg border border-line2 p-0.5">
             {(["thread", "split"] as const).map((v) => (
               <button key={v} aria-pressed={view === v} onClick={() => changeView(v)}

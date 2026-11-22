@@ -241,4 +241,53 @@ test('complete() through the mock adapter still works with the full system strin
   const out = await adapters.complete('claude', r);
   assert.match(out,/Mock Claude reply/); assert.match(out,/hello 1/);
 });
+// --- Token tracker: pricing math and spend totals ---
+const pricing = load('lib/pricing.ts');
+const usage = load('lib/usage.ts',{'./db':db,'./pricing':pricing});
+const near = (a,b) => assert.ok(Math.abs(a-b) < 1e-9, `${a} ≈ ${b}`);
+test('pricing: Claude reply with cache split, dated snapshot, unknown model, mock',()=>{
+  const u = {inputTokens:33708,outputTokens:40,cacheReadTokens:1743,cacheWriteTokens:0,contextTokens:33708};
+  const c = pricing.replyCost('claude-sonnet-5-5',u);
+  near(c.usd, ((33708-1743)*2 + 1743*0.1 + 40*10)/1e6); assert.equal(c.estimate,false);
+  const w = pricing.replyCost('claude-opus-5-5',{inputTokens:1000,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:1000});
+  near(w.usd, 1000*5/1e6);
+  assert.equal(pricing.priceFor('gpt-6.1-sol-2026-09-29').input, 2);
+  assert.equal(pricing.priceFor('gpt-6.1-solar'), null, 'prefix must end at a dash');
+  assert.equal(pricing.replyCost('some-new-model',u), null);
+  assert.equal(pricing.replyCost('claude-sonnet-5-5 (mock)',u).usd, 0);
+});
+test('pricing: older replies are estimates; OpenAI long context bills 2x in / 1.5x out',()=>{
+  const old = pricing.replyCost('claude-sonnet-5-5',{inputTokens:1_000_000,outputTokens:0});
+  near(old.usd, 2); assert.equal(old.estimate,true);
+  const short = pricing.replyCost('gpt-6.1-sol',{inputTokens:200_000,outputTokens:1000,cacheReadTokens:100_000,contextTokens:200_000});
+  near(short.usd, (100_000*2 + 100_000*0.1 + 1000*10)/1e6);
+  const long = pricing.replyCost('gpt-6.1-sol',{inputTokens:300_000,outputTokens:1000,cacheReadTokens:0,contextTokens:300_000});
+  near(long.usd, (300_000*4 + 1000*15)/1e6);
+});
+test('pricing: chat-size fill and gauge zones',()=>{
+  const f = pricing.contextFill('claude-sonnet-5-5',{inputTokens:900,outputTokens:1,contextTokens:250_000});
+  assert.equal(f.window,1_000_000); near(f.fill,0.25);
+  assert.equal(pricing.zoneOf(0.1,pricing.FILL_ZONES),'green');
+  assert.equal(pricing.zoneOf(0.25,pricing.FILL_ZONES),'yellow');
+  assert.equal(pricing.zoneOf(0.7,pricing.FILL_ZONES),'red');
+  assert.equal(pricing.zoneOf(0.21,pricing.COST_ZONES),'red');
+  assert.equal(pricing.contextFill('claude-sonnet-5-5',{inputTokens:5000,outputTokens:1}).tokens,5000,'old replies fall back to total input');
+});
+test('spend totals: today counts new replies across projects, skips human messages, flags unpriced',()=>{
+  const before = usage.usageTotal('today');
+  const p1 = db.createProject('Spend scratch A'), p2 = db.createProject('Spend scratch B');
+  db.insertMessage({projectId:p1.id,author:'claude',content:'a',status:'complete',model:'claude-sonnet-5-5',usage:{inputTokens:1_000_000,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0}});
+  db.insertMessage({projectId:p2.id,author:'chatgpt',content:'b',status:'complete',model:'gpt-6.1-sol',usage:{inputTokens:0,outputTokens:100_000,cacheReadTokens:0}});
+  db.insertMessage({projectId:p2.id,author:'chatgpt',content:'c',status:'complete',model:'mystery-model',usage:{inputTokens:10,outputTokens:10}});
+  db.insertMessage({projectId:p1.id,author:'human',content:'hi',status:'complete'});
+  const t = usage.usageTotal('today');
+  near(t.usd - before.usd, 2 + 1);
+  near(t.byAgent.claude - before.byAgent.claude, 2); near(t.byAgent.chatgpt - before.byAgent.chatgpt, 1);
+  assert.equal(t.replies - before.replies, 3); assert.equal(t.unpriced - before.unpriced, 1);
+  assert.ok(usage.usageTotal('all').usd >= t.usd); assert.ok(usage.usageTotal('month').usd >= t.usd);
+  const now = new Date(2026,10,22,13,30);
+  assert.equal(usage.rangeStart('today',now), new Date(2026,10,22).toISOString());
+  assert.equal(usage.rangeStart('month',now), new Date(2026,10,1).toISOString());
+  assert.equal(usage.rangeStart('all',now), null);
+});
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });

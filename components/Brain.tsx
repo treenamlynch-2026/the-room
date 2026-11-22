@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentId, CanonEntry, Message, ProjectState } from "@/lib/types";
 import { api } from "./api";
 import { AGENT_LABEL, Btn, Dot, Toggle, excerpt } from "./ui";
+import { AgentGauges } from "./Usage";
 
 export type Tab = "canon" | "files" | "decisions" | "agents";
 const TABS: { id: Tab; label: string }[] = [
@@ -229,7 +230,6 @@ function AgentsTab({ state, reload, onStop, onRetry }: { state: ProjectState; re
         const live = mine.find((m) => m.status === "streaming" || m.status === "queued");
         const last = mine[mine.length - 1];
         const trigger = live ? msgs.find((m) => m.id === live.replyToId) : null;
-        const tot = mine.reduce((s, m) => ({ i: s.i + (m.usage?.inputTokens || 0), o: s.o + (m.usage?.outputTokens || 0) }), { i: 0, o: 0 });
         const cur = state.project.models[a];
         const curDeep = state.project.deepModels[a];
         const opts = (c: string) => Array.from(new Set([c, ...(models?.[a] || [])]));
@@ -255,9 +255,7 @@ function AgentsTab({ state, reload, onStop, onRetry }: { state: ProjectState; re
                 {opts(curDeep).map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             </label>
-            <div className="font-mono text-[11px] text-mute">
-              last call {last?.usage ? `${last.usage.inputTokens} in / ${last.usage.outputTokens} out` : "—"} · project total {tot.i} in / {tot.o} out tokens
-            </div>
+            <AgentGauges agent={a} messages={msgs} />
             <div className="flex gap-1.5">
               {live && <Btn onClick={() => onStop(live)}>Cancel</Btn>}
               {!live && last && <Btn onClick={() => onRetry(last)}>Retry last</Btn>}

@@ -83,7 +83,8 @@ export const openaiAdapter: AgentAdapter = {
       let input: any[] = toOpenAI(normalizeTurns(req.turns));
       const useTools = toolsEnabled();
       const tools = TOOLS.map((t) => ({ type: "function" as const, name: t.name, description: t.description, parameters: t.parameters, strict: false }));
-      let inTok = 0, outTok = 0, model: string | undefined, gotAny = false;
+      let inTok = 0, outTok = 0, readTok = 0, ctxTok = 0, model: string | undefined, gotAny = false;
+      const usageNow = () => ({ inputTokens: inTok, outputTokens: outTok, cacheReadTokens: readTok, contextTokens: ctxTok });
       for (let round = 0; ; round++) {
         const offerTools = useTools && round < MAX_TOOL_ROUNDS();
         const stream = await client.responses.create(
@@ -104,13 +105,16 @@ export const openaiAdapter: AgentAdapter = {
         if (!completed) {
           // Ended without response.completed (e.g. response.incomplete at the token limit): keep partial text;
           // an empty, unterminated stream is a dropped connection, so let the runner retry it.
-          if (got || gotAny) yield { type: "done", model, usage: inTok ? { inputTokens: inTok, outputTokens: outTok } : undefined };
+          if (got || gotAny) yield { type: "done", model, usage: inTok ? usageNow() : undefined };
           else yield { type: "error", message: "OpenAI stream closed before any output", retryable: true };
           return;
         }
-        model = completed.model; inTok += completed.usage?.input_tokens ?? 0; outTok += completed.usage?.output_tokens ?? 0;
+        model = completed.model;
+        const roundIn = completed.usage?.input_tokens ?? 0; // includes cached input
+        inTok += roundIn; outTok += completed.usage?.output_tokens ?? 0; ctxTok = Math.max(ctxTok, roundIn);
+        readTok += completed.usage?.input_tokens_details?.cached_tokens ?? 0;
         const calls = (completed.output || []).filter((o) => o.type === "function_call") as { type: "function_call"; name: string; arguments: string; call_id: string }[];
-        if (!calls.length || !offerTools) { yield { type: "done", model, usage: { inputTokens: inTok, outputTokens: outTok } }; return; }
+        if (!calls.length || !offerTools) { yield { type: "done", model, usage: usageNow() }; return; }
         input = [...input, ...completed.output];
         for (const c of calls) {
           let args: unknown = {};
@@ -127,7 +131,7 @@ export const openaiAdapter: AgentAdapter = {
   },
 };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type OpenAIResponse = { model: string; usage?: { input_tokens: number; output_tokens: number } | null; output: any[] };
+type OpenAIResponse = { model: string; usage?: { input_tokens: number; output_tokens: number; input_tokens_details?: { cached_tokens?: number } | null } | null; output: any[] };
 
 /**
  * Anthropic system blocks. With `systemVolatileFrom`, the stable prefix gets the cache breakpoint and the
@@ -153,7 +157,7 @@ export const anthropicAdapter: AgentAdapter = {
       const messages = toAnthropic(normalizeTurns(req.turns));
       const useTools = toolsEnabled();
       const tools: Anthropic.Tool[] = TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Tool.InputSchema }));
-      let inTok = 0, outTok = 0, model: string | undefined;
+      let inTok = 0, outTok = 0, readTok = 0, writeTok = 0, ctxTok = 0, model: string | undefined;
       for (let round = 0; ; round++) {
         const offerTools = useTools && round < MAX_TOOL_ROUNDS();
         const stream = client.messages.stream(
@@ -171,10 +175,15 @@ export const anthropicAdapter: AgentAdapter = {
         }
         const final = await stream.finalMessage();
         model = final.model;
-        inTok += final.usage.input_tokens + (final.usage.cache_read_input_tokens ?? 0) + (final.usage.cache_creation_input_tokens ?? 0); // include cached input
+        const rd = final.usage.cache_read_input_tokens ?? 0, wr = final.usage.cache_creation_input_tokens ?? 0;
+        const roundIn = final.usage.input_tokens + rd + wr; // input_tokens excludes cached input
+        inTok += roundIn; readTok += rd; writeTok += wr; ctxTok = Math.max(ctxTok, roundIn);
         outTok += final.usage.output_tokens;
         const uses = final.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
-        if (final.stop_reason !== "tool_use" || !uses.length || !offerTools) { yield { type: "done", model, usage: { inputTokens: inTok, outputTokens: outTok } }; return; }
+        if (final.stop_reason !== "tool_use" || !uses.length || !offerTools) {
+          yield { type: "done", model, usage: { inputTokens: inTok, outputTokens: outTok, cacheReadTokens: readTok, cacheWriteTokens: writeTok, contextTokens: ctxTok } };
+          return;
+        }
         messages.push({ role: "assistant", content: final.content as Anthropic.ContentBlockParam[] });
         const results: Anthropic.ToolResultBlockParam[] = [];
         for (const u of uses) {
@@ -224,7 +233,7 @@ function mockAdapter(id: AgentId): AgentAdapter {
         await new Promise((r) => setTimeout(r, Number(process.env.MOCK_DELAY_MS) || 25));
         yield { type: "delta", text: word };
       }
-      yield { type: "done", model: req.model + " (mock)", usage: { inputTokens: req.system.length >> 2, outputTokens: reply.length >> 2 } };
+      yield { type: "done", model: req.model + " (mock)", usage: { inputTokens: req.system.length >> 2, outputTokens: reply.length >> 2, contextTokens: req.system.length >> 2 } };
     },
   };
 }

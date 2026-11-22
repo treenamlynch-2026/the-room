@@ -157,6 +157,12 @@ export function getState(id: string): ProjectState | null {
 export function listMessages(projectId: string): Message[] {
   return db.prepare("SELECT * FROM messages WHERE project_id = ? ORDER BY seq").all(projectId).map(toMessage);
 }
+/** AI replies with recorded usage, all projects, created at or after `sinceIso` (null = all time). For the token tracker. */
+export function usageRows(sinceIso: string | null): { author: string; model: string | null; usage: Message["usage"]; projectId: string }[] {
+  const sql = "SELECT author, model, usage, project_id FROM messages WHERE usage IS NOT NULL AND author IN ('chatgpt','claude')" + (sinceIso ? " AND created_at >= ?" : "");
+  const rows = (sinceIso ? db.prepare(sql).all(sinceIso) : db.prepare(sql).all()) as { author: string; model: string | null; usage: string; project_id: string }[];
+  return rows.map((r) => { let usage = null; try { usage = JSON.parse(r.usage); } catch {} return { author: r.author, model: r.model, usage, projectId: r.project_id }; });
+}
 export function getMessage(id: string): Message | null {
   const r = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
   return r ? toMessage(r) : null;
