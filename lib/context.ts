@@ -83,7 +83,8 @@ Tools: list_roots, list_dir, read_text, pdf_info, pdf_inventory, write_file, mak
     parts.push("# Project Canon (authoritative)\n" + active.map((c) => `## [P${c.priority}] ${c.title}${c.source ? ` (source: ${c.source})` : ""}\n${c.body}`).join("\n\n"));
 
   // Layer C — decisions
-  if (decisions.length) parts.push("# Approved Decisions\n" + decisions.map((d) => `- ${d.text}`).join("\n"));
+  const live = decisions.filter((d) => !d.archived);
+  if (live.length) parts.push("# Approved Decisions\n" + live.map((d) => `- ${d.text}`).join("\n"));
 
   // Layer D — pinned project files. Text goes in the system prompt; media goes in a reference turn.
   const pinned = contextFiles(projectId);

@@ -10,7 +10,8 @@
     "start": "next start -H 127.0.0.1",
     "restart": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/restart.ps1",
     "typecheck": "tsc --noEmit",
-    "test:security": "node --test tests/security.test.cjs"
+    "test:security": "node --test tests/security.test.cjs",
+    "test:state": "node --test tests/state.test.cjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",

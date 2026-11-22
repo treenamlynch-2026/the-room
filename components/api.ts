@@ -14,9 +14,12 @@ async function doFetch(url: string, init: RequestInit) {
 }
 
 export async function api<T = unknown>(url: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const method = opts.method || (opts.body !== undefined ? "POST" : "GET");
   const res = await doFetch(url, {
-    method: opts.method || (opts.body !== undefined ? "POST" : "GET"),
-    headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    method,
+    // The server's write check (lib/request-security.ts) requires a JSON content type on every non-GET call,
+    // including body-less DELETEs. Without it every Delete button was refused with 403.
+    headers: opts.body !== undefined || method !== "GET" ? { "Content-Type": "application/json" } : undefined,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

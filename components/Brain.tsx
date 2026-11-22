@@ -24,7 +24,7 @@ export function Brain({ state, tab, setTab, reload, onStop, onRetry, editCanonId
             className={`h-10 border-b-2 px-2.5 text-[13px] font-medium ${tab === t.id ? "border-[#5B9BF0] text-ink" : "border-transparent text-mute"}`}>
             {t.label}
             {t.id === "canon" && <span className="ml-1 text-mute">{state.canon.filter((c) => c.active).length}</span>}
-            {t.id === "decisions" && <span className="ml-1 text-mute">{state.decisions.length}</span>}
+            {t.id === "decisions" && <span className="ml-1 text-mute">{state.decisions.filter((d) => !d.archived).length}</span>}
           </button>
         ))}
       </div>
@@ -151,28 +151,58 @@ function DecisionsTab({ state, reload }: { state: ProjectState; reload: () => Pr
     await api(`/api/projects/${state.project.id}/decisions`, { body: { text } });
     setText(""); await reload();
   };
+  const [showArchived, setShowArchived] = useState(false);
+  const setArchived = async (id: string, archived: boolean) => {
+    await api(`/api/decisions/${id}`, { method: "PATCH", body: { archived } });
+    if (edit?.id === id) setEdit(null);
+    await reload();
+  };
+  const remove = async (id: string) => { await api(`/api/decisions/${id}`, { method: "DELETE" }); if (edit?.id === id) setEdit(null); await reload(); };
+  const live = state.decisions.filter((d) => !d.archived);
+  const archived = state.decisions.filter((d) => d.archived);
   return (
     <div className="flex flex-col gap-2.5">
-      {state.decisions.map((d) => edit?.id === d.id ? (
+      {live.map((d) => edit?.id === d.id ? (
         <div key={d.id} className="flex flex-col gap-2 rounded-xl border border-[#2C4470] bg-card p-3">
           <textarea className={`${input} min-h-20`} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} />
           <div className="flex gap-1.5">
             <Btn tone="human" onClick={async () => { await api(`/api/decisions/${d.id}`, { method: "PATCH", body: { text: edit.text } }); setEdit(null); await reload(); }}>Save</Btn>
             <Btn onClick={() => setEdit(null)}>Cancel</Btn>
             <span className="flex-1" />
-            <Btn onClick={async () => { await api(`/api/decisions/${d.id}`, { method: "DELETE" }); setEdit(null); await reload(); }}>Delete</Btn>
+            <Btn onClick={() => setArchived(d.id, true)}>Archive</Btn>
+            <Btn onClick={() => remove(d.id)}>Delete</Btn>
           </div>
         </div>
       ) : (
-        <button key={d.id} onClick={() => setEdit({ id: d.id, text: d.text })}
-          className="flex items-start gap-2.5 rounded-xl border border-[#222C3A] bg-card p-3 text-left hover:border-line2">
-          <span className="text-[13px] text-gpt-l">✓</span>
-          <span className="flex-1 whitespace-pre-wrap text-sm">{d.text}</span>
-        </button>
+        <div key={d.id} className="flex items-start gap-2 rounded-xl border border-[#222C3A] bg-card p-3 hover:border-line2">
+          <button type="button" onClick={() => setEdit({ id: d.id, text: d.text })} title="Edit decision"
+            className="flex min-w-0 flex-1 items-start gap-2.5 text-left">
+            <span className="text-[13px] text-gpt-l">✓</span>
+            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{d.text}</span>
+          </button>
+          <Btn className="h-7 px-2" title="Archive: hide from the list and from the AIs' context" onClick={() => setArchived(d.id, true)}>Archive</Btn>
+        </div>
       ))}
       <textarea className={`${input} min-h-16`} placeholder="Record a decision…" value={text} onChange={(e) => setText(e.target.value)} />
       <Btn tone="human" className="h-9 justify-center" onClick={add}>+ Add decision</Btn>
-      <p className="text-xs text-mute">Promote any message with “Save as Decision.” Click a decision to edit it.</p>
+      {archived.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <button type="button" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}
+            className="flex items-center gap-1.5 text-left font-mono text-[11px] uppercase tracking-wider text-[#8893A2] hover:text-ink">
+            <span>{showArchived ? "▾" : "▸"}</span> Archived ({archived.length})
+          </button>
+          {showArchived && archived.map((d) => (
+            <div key={d.id} className="flex flex-col gap-2 rounded-xl border border-[#222C3A] bg-card p-3 opacity-60">
+              <span className="whitespace-pre-wrap break-words text-sm">{d.text}</span>
+              <div className="flex gap-1.5">
+                <Btn onClick={() => setArchived(d.id, false)}>Restore</Btn>
+                <Btn onClick={() => remove(d.id)}>Delete</Btn>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-mute">Promote any message with “Save as Decision.” Click a decision to edit it. Archive hides it from this list and from the AIs’ context; restore it any time.</p>
     </div>
   );
 }
@@ -187,7 +217,7 @@ function AgentsTab({ state, reload, onStop, onRetry }: { state: ProjectState; re
   const layers = [
     ["A", "Room rules", "system prompt"],
     ["B", "Canon", `${state.canon.filter((c) => c.active).length} active`],
-    ["C", "Decisions", `${state.decisions.length}`],
+    ["C", "Decisions", `${state.decisions.filter((d) => !d.archived).length}`],
     ["D", "Files", `${state.files.filter((f) => f.inContext).length} of ${state.files.length}`],
     ["E", "Recent conversation", `last ${recentWindow} msgs`],
     ["F", "Summary", state.project.conversationSummary ? "present" : "none"],

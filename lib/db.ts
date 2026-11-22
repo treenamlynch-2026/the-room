@@ -59,6 +59,7 @@ addCol("files", "kind", "TEXT NOT NULL DEFAULT 'other'");
 addCol("files", "message_id", "TEXT");
 addCol("files", "note", "TEXT");
 addCol("messages", "approved_by", "TEXT");
+addCol("decisions", "archived", "INTEGER NOT NULL DEFAULT 0");
 // Every folder-tool call the AIs make (which AI, what tool, what args, what came back).
 db.exec(`CREATE TABLE IF NOT EXISTS tool_calls (
   id TEXT PRIMARY KEY, project_id TEXT, message_id TEXT, agent TEXT NOT NULL, tool TEXT NOT NULL,
@@ -100,7 +101,7 @@ const toCanon = (r: any): CanonEntry => ({
   pinned: !!r.pinned, active: !!r.active, createdAt: r.created_at,
 });
 const toDecision = (r: any): Decision => ({
-  id: r.id, projectId: r.project_id, text: r.text, sourceMessageId: r.source_message_id, createdAt: r.created_at,
+  id: r.id, projectId: r.project_id, text: r.text, sourceMessageId: r.source_message_id, archived: !!r.archived, createdAt: r.created_at,
 });
 const toFile = (r: any): ProjectFile => ({
   id: r.id, projectId: r.project_id, name: r.name, mime: r.mime, size: r.size, kind: r.kind, inContext: !!r.in_context,
@@ -209,6 +210,7 @@ export function createDecision(projectId: string, text: string, sourceMessageId?
   touch(projectId);
 }
 export const updateDecision = (id: string, text: string) => db.prepare("UPDATE decisions SET text = ? WHERE id = ?").run(text, id);
+export const setDecisionArchived = (id: string, v: boolean) => db.prepare("UPDATE decisions SET archived = ? WHERE id = ?").run(v ? 1 : 0, id);
 export const deleteDecision = (id: string) => db.prepare("DELETE FROM decisions WHERE id = ?").run(id);
 
 // ---------- files ----------

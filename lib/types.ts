@@ -39,6 +39,8 @@ export type Decision = {
   projectId: string;
   text: string;
   sourceMessageId?: string | null;
+  /** Hidden from the Decisions list and left out of the AIs' context; can be restored. */
+  archived: boolean;
   createdAt: string;
 };
 
