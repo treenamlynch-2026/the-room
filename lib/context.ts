@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { contextFiles, getState, messageFiles, type FileRow } from "./db";
 import { fileParts } from "./media";
 import { SHARED, listRoots, memberFolder } from "./tools/config";
-import type { AgentId, AgentRequest, Message, Part, Turn } from "./types";
+import type { AgentId, AgentRequest, Message, Part, Task, Turn } from "./types";
 
 import { AGENT_NAME, HUMAN_NAME } from "./members";
 export { AGENT_NAME, HUMAN_NAME };
@@ -12,6 +12,7 @@ const MEDIA_WINDOW = () => Number(process.env.MEDIA_WINDOW) || 6;
 
 const MAX_FILE_CHARS = 60_000;
 const MAX_FILES_CHARS = 200_000;
+const MAX_OPEN_TASKS = 40;
 
 /** Layer A — global room rules. */
 function roomRules(self: AgentId): string {
@@ -42,6 +43,11 @@ ${human}, ${AGENT_NAME.claude} and ${AGENT_NAME.chatgpt} can all approve message
 - [[APPROVE]] approves ${AGENT_NAME[other]}'s message you are responding to. You cannot approve your own messages.
 - [[DECISION: one-sentence decision]] saves a Decision.
 - [[CANON: Title]] on one line, the body on the following lines, then [[/CANON]] adds an active Canon entry.
+- [[TASK: owner | title]] or [[TASK: owner | title | notes]] adds a task to this project's task list (owner: ${human}, ${AGENT_NAME.chatgpt} or ${AGENT_NAME.claude}; it starts as todo).
+- [[TASK_UPDATE: id | status=doing | owner=${AGENT_NAME.chatgpt} | title=… | notes=… | archived=false]] updates a task. Use only the keys you need. status is todo, doing, blocked or done.
+- [[TASK_ARCHIVE: id]] archives a task.
+- Anyone may add, update or archive tasks. Only ${human} may delete a task; you cannot, so ask ${human} if one should be deleted. Use the ids from the "Open tasks" list. Tasks are work to do; Decisions are agreements to keep. Add a task only when ${human} asks or an action item was clearly agreed.
+Each task directive must fit on one line, and values cannot contain "|".
 Use these only when ${human} asks, or when something was clearly agreed and is worth keeping. Never save unverified claims. Saved entries are sent with every future call, so keep them short.`;
 }
 
@@ -100,6 +106,16 @@ Tools: list_roots, list_dir, read_text, pdf_info, pdf_inventory, write_file, mak
       return `### ${f.name}\n\`\`\`\n${text.slice(0, take)}\n\`\`\`${take < text.length ? "\n(truncated)" : ""}`;
     });
     parts.push("# Project files (source material)\n" + blocks.join("\n\n"));
+  }
+
+  // Open tasks. Changes often, so it sits after the stable layers (rules, canon, decisions, files) and before the summary.
+  const openTasks = state.tasks.filter((t) => !t.archived && t.status !== "done").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  if (openTasks.length) {
+    const shown = openTasks.slice(0, MAX_OPEN_TASKS);
+    const owner = (o: Task["owner"]) => (o === "human" ? HUMAN_NAME() : AGENT_NAME[o]);
+    const title = (s: string) => (s.length > 100 ? s.slice(0, 100) + "…" : s);
+    parts.push("# Open tasks (this project)\n" + shown.map((t) => `- ${t.id.slice(0, 8)} · ${t.status} · ${owner(t.owner)} · ${title(t.title)}`).join("\n")
+      + (openTasks.length > shown.length ? `\n(+${openTasks.length - shown.length} more not shown)` : ""));
   }
 
   // Layer F — summary, then Layer E — recent window

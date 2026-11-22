@@ -9,6 +9,8 @@ const root = path.resolve(__dirname,'..');
 const scratch = path.join(root,'.security-test','state-db-'+process.pid);
 fs.rmSync(scratch,{recursive:true,force:true});
 process.env.ROOM_DATA_DIR = scratch;
+// Fixed display names so owner parsing is tested the way this install uses it.
+process.env.OPENAI_AGENT_NAME = 'Iris'; process.env.ANTHROPIC_AGENT_NAME = 'Claude'; process.env.HUMAN_NAME = 'Lysol';
 const sandboxGlobals = {process,Buffer,Response,Request,URL,AbortSignal,AbortController,console,setTimeout,clearTimeout,atob};
 function load(file, stubs = {}) {
   const module = {exports:{}};
@@ -80,5 +82,107 @@ test('task API validates owner and status, patches partially, and getState inclu
   const s = db.getState(p.id); assert.equal(s.tasks.length,1); assert.equal(s.tasks[0].archived,true);
   await one.DELETE(new Request('http://x',{method:'DELETE'}),{params:Promise.resolve({id:t.id})});
   assert.equal(db.getState(p.id).tasks.length,0);
+});
+// ---------- Part 2C: AI task directives + open-tasks context ----------
+const codeDirectives = load('lib/directive-code.ts');
+const loadDirectives = (dbStub=db) => load('lib/directives.ts',{'./db':dbStub,'./directive-code':codeDirectives,'./members':members});
+const {applyDirectives} = loadDirectives();
+let n = 0;
+const reply = (pid,text,self='claude') => { const id = `msg-${++n}-0000`; return {id, out: applyDirectives(pid,self,{id},{},[],text)}; };
+const tasks = (pid) => db.listTasks(pid);
+const insertTask = (pid,id,title) => db.db.prepare("INSERT INTO tasks (id, project_id, title, created_at, updated_at) VALUES (?,?,?,?,?)").run(id,pid,title,db.now(),db.now());
+
+test('TASK creates a todo owned by the named member, records writer and message, skips duplicates',()=>{
+  const p = db.createProject('Task directive scratch');
+  const r1 = reply(p.id,'Sure.\n[[TASK: Iris | Review the patch]]');
+  const all = tasks(p.id); assert.equal(all.length,1);
+  const t = all[0];
+  assert.equal(t.owner,'chatgpt'); assert.equal(t.status,'todo'); assert.equal(t.createdBy,'claude'); assert.equal(t.sourceMessageId,r1.id);
+  assert.match(r1.out,/Claude saved: Task “Review the patch” → Iris\./); assert.ok(!r1.out.includes('[[TASK'));
+  const r2 = reply(p.id,'[[TASK: chatgpt |  review the PATCH  ]]','chatgpt');
+  assert.equal(tasks(p.id).length,1); assert.match(r2.out,/skipped: Task “review the PATCH” already exists/);
+  reply(p.id,'[[TASK: LYSOL | Buy paint | blue, matte]]');
+  const paint = tasks(p.id).find(x=>x.title==='Buy paint'); assert.equal(paint.owner,'human'); assert.equal(paint.notes,'blue, matte');
+  const bad = reply(p.id,'[[TASK: Bob | Something]]'); assert.equal(tasks(p.id).length,2); assert.match(bad.out,/skipped: .*unknown owner “Bob”/);
+});
+test('TASK_UPDATE changes given keys, ignores unknown keys, skips bad values and bad ids',()=>{
+  const p = db.createProject('Task update scratch');
+  reply(p.id,'[[TASK: Iris | Draft outline]]');
+  const t = tasks(p.id)[0], id8 = t.id.slice(0,8);
+  const r = reply(p.id,`[[TASK_UPDATE: ${id8} | status=doing | owner=claude | colour=red]]`);
+  let u = db.getTask(t.id); assert.equal(u.status,'doing'); assert.equal(u.owner,'claude'); assert.equal(u.title,'Draft outline');
+  assert.match(r.out,new RegExp(`saved: Task ${id8} → doing, Claude`));
+  const bad = reply(p.id,`[[TASK_UPDATE: ${id8} | status=finished | notes=a=b]]`);
+  u = db.getTask(t.id); assert.equal(u.status,'doing'); assert.equal(u.notes,'a=b');
+  assert.match(bad.out,/skipped: Task \w{8}: invalid status “finished”/);
+  insertTask(p.id,'abcd1234-0000-4000-8000-000000000001','Twin one'); insertTask(p.id,'abcd1234-0000-4000-8000-000000000002','Twin two');
+  const before = JSON.stringify(tasks(p.id));
+  const miss = reply(p.id,'[[TASK_UPDATE: ffffffff | status=done]]');
+  const amb = reply(p.id,'[[TASK_UPDATE: abcd1234 | status=done]]');
+  assert.equal(JSON.stringify(tasks(p.id)),before);
+  assert.match(miss.out,/task ffffffff not found\/ambiguous/); assert.match(amb.out,/task abcd1234 not found\/ambiguous/);
+});
+test('TASK_ARCHIVE archives; TASK_UPDATE archived=false restores',()=>{
+  const p = db.createProject('Task archive scratch');
+  reply(p.id,'[[TASK: claude | Write X]]');
+  const t = tasks(p.id)[0], id8 = t.id.slice(0,8);
+  assert.match(reply(p.id,`[[TASK_ARCHIVE: ${id8}]]`).out,new RegExp(`Task ${id8} archived`));
+  assert.equal(db.getTask(t.id).archived,true);
+  assert.match(reply(p.id,`[[TASK_UPDATE: ${id8} | archived=false]]`).out,/restored/);
+  assert.equal(db.getTask(t.id).archived,false);
+});
+test('a task id from another project is not resolvable',()=>{
+  const a = db.createProject('Task project A'), b = db.createProject('Task project B');
+  reply(a.id,'[[TASK: claude | Belongs to A]]');
+  const t = tasks(a.id)[0], id8 = t.id.slice(0,8);
+  const r = reply(b.id,`[[TASK_UPDATE: ${id8} | status=done]]\n[[TASK_ARCHIVE: ${id8}]]`);
+  const after = db.getTask(t.id); assert.equal(after.status,'todo'); assert.equal(after.archived,false);
+  assert.equal((r.out.match(/not found\/ambiguous/g)||[]).length,2);
+});
+test('TASK_DELETE deletes nothing, and the directive path never calls deleteTask',()=>{
+  const p = db.createProject('Task delete scratch');
+  reply(p.id,'[[TASK: claude | Keep me]]');
+  const t = tasks(p.id)[0], id8 = t.id.slice(0,8);
+  let deletes = 0;
+  const guarded = loadDirectives(new Proxy(db,{get:(o,k)=>k==='deleteTask'?()=>{deletes++;}:o[k]}));
+  guarded.applyDirectives(p.id,'claude',{id:'del-1'},{},[],`[[TASK_DELETE: ${id8}]]\n[[TASK_DELETE: ${t.id}]]\n[[TASK_UPDATE: ${id8} | delete=true]]`);
+  assert.equal(deletes,0); assert.equal(tasks(p.id).length,1);
+  const src = fs.readFileSync(path.join(root,'lib/directives.ts'),'utf8');
+  assert.ok(!/deleteTask/.test(src),'lib/directives.ts must not reference deleteTask');
+});
+test('task directives inside fenced blocks and inline code do nothing',()=>{
+  const p = db.createProject('Task code scratch');
+  reply(p.id,'[[TASK: claude | Real one]]');
+  const id8 = tasks(p.id)[0].id.slice(0,8);
+  const r = reply(p.id,`Example:\n\`\`\`\n[[TASK: claude | Fenced]]\n[[TASK_ARCHIVE: ${id8}]]\n\`\`\`\nand \`[[TASK_UPDATE: ${id8} | status=done]]\` inline.`);
+  assert.equal(tasks(p.id).length,1); const t = tasks(p.id)[0]; assert.equal(t.status,'todo'); assert.equal(t.archived,false);
+  assert.ok(!r.out.includes('saved:'));
+});
+test('11 task actions in one reply: only 10 applied, the rest noted',()=>{
+  const p = db.createProject('Task cap scratch');
+  const lines = Array.from({length:11},(_,i)=>`[[TASK: claude | Item ${i+1}]]`).join('\n');
+  const r = reply(p.id,lines);
+  assert.equal(tasks(p.id).length,10); assert.ok(!tasks(p.id).some(t=>t.title==='Item 11'));
+  assert.match(r.out,/skipped: 1 task action over the limit of 10 per reply ignored/);
+});
+test('system prompt lists open tasks with 8-char ids after decisions, before the summary; omits done/archived/empty',()=>{
+  const p = db.createProject('Task context scratch');
+  assert.doesNotMatch(system(p.id),/# Open tasks/);
+  db.createDecision(p.id,'A decision');
+  db.updateProject(p.id,{conversationSummary:'Earlier we talked.'});
+  const open = db.createTask(p.id,{title:'Open thing',owner:'chatgpt',createdBy:'human'});
+  const done = db.createTask(p.id,{title:'Finished thing',owner:'claude',createdBy:'human'}); db.updateTask(done.id,{status:'done'});
+  const arch = db.createTask(p.id,{title:'Shelved thing',owner:'human',createdBy:'human'}); db.updateTask(arch.id,{archived:true});
+  db.createTask(p.id,{title:'L'.repeat(150),owner:'human',createdBy:'human'});
+  const s = system(p.id);
+  assert.ok(s.includes(`- ${open.id.slice(0,8)} · todo · Iris · Open thing`));
+  assert.ok(!s.includes(open.id),'only the 8-char prefix is shown, never the full id');
+  assert.doesNotMatch(s,/Finished thing/); assert.doesNotMatch(s,/Shelved thing/);
+  assert.ok(s.includes('L'.repeat(100)+'…') && !s.includes('L'.repeat(101)));
+  const iD = s.indexOf('# Approved Decisions'), iT = s.indexOf('# Open tasks (this project)'), iS = s.indexOf('# Summary of earlier conversation');
+  assert.ok(iD >= 0 && iD < iT && iT < iS,'order: decisions < tasks < summary');
+  for (let i = 0; i < 42; i++) db.createTask(p.id,{title:'Bulk '+i,owner:'human',createdBy:'human'});
+  assert.match(system(p.id),/\(\+4 more not shown\)/);
+  db.updateTask(open.id,{status:'done'});
 });
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });

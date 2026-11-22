@@ -18,7 +18,7 @@ export function stripCodeDirectives(text: string): string {
   // Work backwards so replacements cannot invalidate the parser's original offsets.
   let out = text;
   for (const [start, end] of ranges.sort((a, b) => b[0] - a[0])) {
-    const code = out.slice(start, end).replace(/\[\[(?:APPROVE|DECISION:[\s\S]*?|CANON:[\s\S]*?|\/CANON)\]\]/g, "");
+    const code = out.slice(start, end).replace(/\[\[(?:APPROVE|DECISION:[\s\S]*?|CANON:[\s\S]*?|\/CANON|TASK(?:_UPDATE|_ARCHIVE)?:[\s\S]*?)\]\]/g, "");
     out = out.slice(0, start) + code + out.slice(end);
   }
   return out;
