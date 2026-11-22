@@ -58,4 +58,27 @@ test('decision PATCH is partial and rejects an empty body',async()=>{
   assert.equal((await call({})).status,400);
   assert.equal((await call({archived:'yes'})).status,400);
 });
+test('task API validates owner and status, patches partially, and getState includes tasks',async()=>{
+  const p = db.createProject('Task API scratch');
+  const http = load('lib/http.ts'), types = load('lib/types.ts');
+  const create = load('app/api/projects/[id]/tasks/route.ts',{'@/lib/db':db,'@/lib/http':http,'@/lib/types':types});
+  const one = load('app/api/tasks/[id]/route.ts',{'@/lib/db':db,'@/lib/http':http,'@/lib/types':types});
+  const post = (body,id=p.id) => create.POST(new Request('http://x',{method:'POST',body:JSON.stringify(body)}),{params:Promise.resolve({id})});
+  const patch = (id,body) => one.PATCH(new Request('http://x',{method:'PATCH',body:JSON.stringify(body)}),{params:Promise.resolve({id})});
+  assert.equal((await post({title:'x',owner:'bob'})).status,400);
+  assert.equal((await post({title:'x',status:'later'})).status,400);
+  assert.equal((await post({title:'  '})).status,400);
+  assert.equal((await post({title:'x'},'00000000-0000-4000-8000-000000000000')).status,404);
+  const t = await (await post({title:'  Write the brief ',owner:'claude'})).json();
+  assert.equal(t.title,'Write the brief'); assert.equal(t.owner,'claude'); assert.equal(t.status,'todo'); assert.equal(t.createdBy,'human');
+  assert.equal((await patch(t.id,{status:'soon'})).status,400);
+  assert.equal((await patch(t.id,{owner:'iris'})).status,400);
+  assert.equal((await patch(t.id,{})).status,400);
+  const u = await (await patch(t.id,{status:'doing',notes:'first draft'})).json();
+  assert.equal(u.status,'doing'); assert.equal(u.notes,'first draft'); assert.equal(u.title,'Write the brief'); assert.equal(u.owner,'claude');
+  assert.equal((await patch(t.id,{archived:true})).status,200);
+  const s = db.getState(p.id); assert.equal(s.tasks.length,1); assert.equal(s.tasks[0].archived,true);
+  await one.DELETE(new Request('http://x',{method:'DELETE'}),{params:Promise.resolve({id:t.id})});
+  assert.equal(db.getState(p.id).tasks.length,0);
+});
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });

@@ -6,6 +6,7 @@ import { Brain, type Tab } from "./Brain";
 import { MessageView, type MsgActions } from "./MessageView";
 import { useBuildWatch } from "./useBuildWatch";
 import { FoldersDialog } from "./Folders";
+import { TaskPanel, openTaskCount } from "./Tasks";
 import { AGENT_LABEL, Btn, CopyBtn, Dot, Icon, IconBtn, NAME, OTHER, Resizer, excerpt, fmtTime } from "./ui";
 
 const LEFT_W = 232, RIGHT_W = 330;
@@ -408,14 +409,15 @@ export default function Room() {
 
   const live = (a: AgentId) => state?.messages.find((m) => m.author === a && (m.status === "streaming" || m.status === "queued"));
 
-  const projectList = (
-    <nav aria-label="Projects" className="flex h-full flex-col gap-1 px-3 py-5">
+  const taskPanel = (
+    <nav aria-label="Tasks" className="flex h-full flex-col gap-1 px-3 py-5">
       <div className="flex items-center gap-2.5 px-3 pb-5">
         <span className="flex gap-[3px]"><Dot className="bg-[#5B9BF0]" /><Dot className="bg-gpt" /><Dot className="bg-cl" /></span>
         <span className="flex-1 text-[15px] font-bold tracking-wide">The Room</span>
-        <IconBtn label="Collapse projects" onClick={() => setLeftCollapsed(true)} className="hidden lg:flex">{Icon.left}</IconBtn>
+        <IconBtn label="Collapse tasks" onClick={() => setLeftCollapsed(true)} className="hidden lg:flex">{Icon.left}</IconBtn>
+        <IconBtn label="Close tasks" onClick={() => setDrawer(false)} className="lg:hidden">{Icon.close}</IconBtn>
       </div>
-      <div className="min-h-0 flex-1" />
+      {state ? <TaskPanel state={state} reload={reload} /> : <div className="min-h-0 flex-1" />}
     </nav>
   );
 
@@ -457,24 +459,24 @@ export default function Room() {
 
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas text-[15px] leading-normal text-ink">
-      {/* Projects rail: inline on large screens, drawer otherwise */}
+      {/* Task rail: inline on large screens, drawer otherwise */}
       <aside className="relative hidden shrink-0 border-r border-line bg-shell lg:block" style={{ width: leftCollapsed ? 56 : leftW }}>
         {leftCollapsed ? (
           <div className="flex flex-col items-center gap-3 px-2 py-4">
-            <IconBtn label="Expand projects" onClick={() => setLeftCollapsed(false)}>{Icon.right}</IconBtn>
-            <span className="font-mono text-[11px] uppercase tracking-wider text-[#8893A2] [writing-mode:vertical-rl]">Projects</span>
+            <IconBtn label="Expand tasks" onClick={() => setLeftCollapsed(false)}>{Icon.right}</IconBtn>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#8893A2] [writing-mode:vertical-rl]">Tasks · {state ? openTaskCount(state.tasks) : 0}</span>
           </div>
         ) : (
           <>
-            {projectList}
-            <Resizer edge="right" width={leftW} setWidth={setLeftW} min={180} max={480} onReset={() => setLeftW(LEFT_W)} label="Resize projects panel" />
+            {taskPanel}
+            <Resizer edge="right" width={leftW} setWidth={setLeftW} min={180} max={480} onReset={() => setLeftW(LEFT_W)} label="Resize task panel" />
           </>
         )}
       </aside>
       {drawer && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <button aria-label="Close tasks" className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} />
-          <aside className="absolute inset-y-0 left-0 w-[300px] border-r border-line2 bg-shell">{projectList}</aside>
+          <aside className="absolute inset-y-0 left-0 w-[300px] border-r border-line2 bg-shell">{taskPanel}</aside>
         </div>
       )}
 

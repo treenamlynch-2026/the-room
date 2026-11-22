@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { AgentId, CanonEntry, Decision, Message, Project, ProjectFile, ProjectState } from "./types";
+import type { AgentId, CanonEntry, Decision, Message, Project, ProjectFile, ProjectState, Task, TaskOwner, TaskStatus } from "./types";
 
 /** ROOM_DATA_DIR lets a second instance (tests, MOCK_AGENTS) run against a scratch database instead of ./data. */
 export const DATA_DIR = process.env.ROOM_DATA_DIR ? path.resolve(process.env.ROOM_DATA_DIR) : path.join(process.cwd(), "data");
@@ -65,6 +65,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS tool_calls (
   id TEXT PRIMARY KEY, project_id TEXT, message_id TEXT, agent TEXT NOT NULL, tool TEXT NOT NULL,
   args TEXT NOT NULL, ok INTEGER NOT NULL, result TEXT NOT NULL DEFAULT '', ms INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
 ); CREATE INDEX IF NOT EXISTS idx_tool_calls_project ON tool_calls(project_id, created_at);`);
+// Per-project task list (left rail). Anyone may add, update or archive; only the human deletes (UI only).
+db.exec(`CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT 'human', status TEXT NOT NULL DEFAULT 'todo', source_message_id TEXT, created_by TEXT, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at);`);
 
 // A server stop/crash mid-reply used to leave messages stuck in "streaming" forever: the UI showed "working",
 // polled endlessly and offered no Retry. On process start nothing can be running yet, so mark them retryable.
@@ -146,6 +149,7 @@ export function getState(id: string): ProjectState | null {
     canon: db.prepare("SELECT * FROM canon WHERE project_id = ? ORDER BY pinned DESC, priority ASC, created_at").all(id).map(toCanon),
     decisions: db.prepare("SELECT * FROM decisions WHERE project_id = ? ORDER BY created_at").all(id).map(toDecision),
     files: db.prepare("SELECT * FROM files WHERE project_id = ? ORDER BY created_at").all(id).map(toFile),
+    tasks: listTasks(id),
   };
 }
 
@@ -212,6 +216,40 @@ export function createDecision(projectId: string, text: string, sourceMessageId?
 export const updateDecision = (id: string, text: string) => db.prepare("UPDATE decisions SET text = ? WHERE id = ?").run(text, id);
 export const setDecisionArchived = (id: string, v: boolean) => db.prepare("UPDATE decisions SET archived = ? WHERE id = ?").run(v ? 1 : 0, id);
 export const deleteDecision = (id: string) => db.prepare("DELETE FROM decisions WHERE id = ?").run(id);
+
+// ---------- tasks ----------
+const toTask = (r: any): Task => ({
+  id: r.id, projectId: r.project_id, title: r.title, notes: r.notes, owner: r.owner, status: r.status,
+  sourceMessageId: r.source_message_id, createdBy: r.created_by, archived: !!r.archived, createdAt: r.created_at, updatedAt: r.updated_at,
+});
+export function listTasks(projectId: string): Task[] {
+  return db.prepare("SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at").all(projectId).map(toTask);
+}
+export function getTask(id: string): Task | null {
+  const r = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  return r ? toTask(r) : null;
+}
+export function createTask(projectId: string, t: { title: string; notes?: string; owner?: TaskOwner; status?: TaskStatus; createdBy?: string | null; sourceMessageId?: string | null }): Task {
+  const id = newId(), ts = now();
+  db.prepare("INSERT INTO tasks (id, project_id, title, notes, owner, status, source_message_id, created_by, archived, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,0,?,?)")
+    .run(id, projectId, t.title, t.notes ?? "", t.owner ?? "human", t.status ?? "todo", t.sourceMessageId ?? null, t.createdBy ?? null, ts, ts);
+  touch(projectId);
+  return getTask(id)!;
+}
+export type TaskPatch = Partial<{ title: string; notes: string; owner: TaskOwner; status: TaskStatus; archived: boolean }>;
+/** Partial update: only the given fields change; updated_at is always set. */
+export function updateTask(id: string, patch: TaskPatch) {
+  const sets: string[] = [], vals: (string | number)[] = [];
+  if (patch.title !== undefined) { sets.push("title = ?"); vals.push(patch.title); }
+  if (patch.notes !== undefined) { sets.push("notes = ?"); vals.push(patch.notes); }
+  if (patch.owner !== undefined) { sets.push("owner = ?"); vals.push(patch.owner); }
+  if (patch.status !== undefined) { sets.push("status = ?"); vals.push(patch.status); }
+  if (patch.archived !== undefined) { sets.push("archived = ?"); vals.push(patch.archived ? 1 : 0); }
+  sets.push("updated_at = ?"); vals.push(now());
+  db.prepare(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
+}
+/** Human-only: called solely by DELETE /api/tasks/[id]. Never wired to an AI directive. */
+export const deleteTask = (id: string) => db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
 
 // ---------- files ----------
 export type FileRow = {

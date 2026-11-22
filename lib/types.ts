@@ -44,6 +44,27 @@ export type Decision = {
   createdAt: string;
 };
 
+/** Task owners use the same ids as message authors. */
+export type TaskOwner = "human" | AgentId;
+export type TaskStatus = "todo" | "doing" | "blocked" | "done";
+export const TASK_OWNERS: readonly TaskOwner[] = ["human", "chatgpt", "claude"];
+export const TASK_STATUSES: readonly TaskStatus[] = ["todo", "doing", "blocked", "done"];
+
+export type Task = {
+  id: string;
+  projectId: string;
+  title: string;
+  notes: string;
+  owner: TaskOwner;
+  status: TaskStatus;
+  sourceMessageId?: string | null;
+  /** Who added it: "human", "chatgpt" or "claude". */
+  createdBy?: string | null;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type FileKind = "text" | "image" | "pdf" | "video" | "other";
 
 export type ProjectFile = {
@@ -82,6 +103,7 @@ export type ProjectState = {
   canon: CanonEntry[];
   decisions: Decision[];
   files: ProjectFile[];
+  tasks: Task[];
 };
 
 /** Provider-neutral content. Adapters translate these into each provider's format. */

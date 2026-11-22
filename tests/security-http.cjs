@@ -72,6 +72,17 @@ await check('inline code directive echoed by mock reply cannot save a decision',
   const r=await write(`/api/projects/${pid}/send`,{content:'Example: `[[DECISION: quoted mock example]]`',agents:['claude']});assert.equal(r.status,200);await r.text();
   const after=await (await fetch(origin+'/api/projects/'+pid)).json();assert.equal(after.decisions.length,before.decisions.length);
 });
+await check('task routes: no-Origin PATCH/DELETE refused, task survives; same-origin JSON writes work',async()=>{
+  const t=await (await write(`/api/projects/${pid}/tasks`,{title:'Security scratch task',owner:'claude'})).json();
+  for(const method of ['PATCH','DELETE']){
+    const r=await fetch(origin+'/api/tasks/'+t.id,{method,headers:{'Content-Type':'application/json'},body:method==='PATCH'?'{"status":"done"}':undefined});
+    assert.equal(r.status,403,method);
+  }
+  let s=await (await fetch(origin+'/api/projects/'+pid)).json();assert.equal(s.tasks.find(x=>x.id===t.id).status,'todo');
+  const p=await fetch(origin+'/api/tasks/'+t.id,{method:'PATCH',headers:{Origin:origin,'Content-Type':'application/json'},body:'{"status":"doing"}'});assert.equal(p.status,200);
+  const d=await fetch(origin+'/api/tasks/'+t.id,{method:'DELETE',headers:{Origin:origin,'Content-Type':'application/json'}});assert.equal(d.status,200);
+  s=await (await fetch(origin+'/api/projects/'+pid)).json();assert.ok(!s.tasks.some(x=>x.id===t.id));
+});
 await check('cross-origin reset rejected, local reset works, diagnostics omit key characters',async()=>{
   assert.equal((await write('/api/reset',{abort:true},{Origin:'https://evil.example'})).status,403);
   const r=await write('/api/reset',{probe:false});assert.equal(r.status,200);const b=await r.json();assert.equal(b.keys.chatgpt.tail,null);assert.equal(b.keys.claude.tail,null);

@@ -8,6 +8,9 @@ const CLAUDE_NAME = process.env.NEXT_PUBLIC_ANTHROPIC_AGENT_NAME || "Claude";
 export const NAME: Record<Author, string> = { human: "You", chatgpt: GPT_NAME, claude: CLAUDE_NAME, system: "Room" };
 export const OTHER: Record<AgentId, AgentId> = { chatgpt: "claude", claude: "chatgpt" };
 export const AGENT_LABEL: Record<AgentId, string> = { chatgpt: GPT_NAME, claude: CLAUDE_NAME };
+export const HUMAN_LABEL = process.env.NEXT_PUBLIC_HUMAN_NAME || "Human";
+/** Task owner display names: the human's own name, then each AI's display name. */
+export const OWNER_LABEL: Record<"human" | AgentId, string> = { human: HUMAN_LABEL, chatgpt: GPT_NAME, claude: CLAUDE_NAME };
 
 /** Clipboard write with a fallback for browsers/contexts where navigator.clipboard is unavailable. */
 export async function copyText(text: string): Promise<boolean> {

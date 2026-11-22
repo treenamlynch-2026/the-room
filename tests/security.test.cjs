@@ -31,6 +31,16 @@ test('JSON writes require same Origin and JSON MIME; reset is protected',()=>{
   assert.equal(requestProblem(request('POST',{Origin:'http://127.0.0.1:3107','Content-Type':'application/json'}),'3107'),null);
   assert.equal(requestProblem(request('POST',{Origin:'http://127.0.0.1:3107','Content-Type':'multipart/form-data; boundary=x'},'/api/projects/x/files'),'3107'),null);
 });
+test('task routes: writes without Origin are refused (403 in proxy) and same-origin JSON writes pass',()=>{
+  const {proxy}=load('proxy.ts',{'next/server':{NextResponse:class extends Response {static next(){return new Response(null,{status:204})}}},
+    './lib/request-security':{requestProblem:(r)=>requestProblem(r,'3107')}});
+  for(const [method,route] of [['PATCH','/api/tasks/abc'],['DELETE','/api/tasks/abc'],['POST','/api/projects/p/tasks']]){
+    assert.equal(proxy(request(method,{'Content-Type':'application/json'},route)).status,403,method+' '+route+' without Origin');
+    assert.equal(proxy(request(method,{Origin:'https://evil.example','Content-Type':'application/json'},route)).status,403,method+' '+route+' foreign Origin');
+    assert.equal(proxy(request(method,{Origin:'http://127.0.0.1:3107'},route)).status,403,method+' '+route+' no JSON type');
+    assert.equal(proxy(request(method,{Origin:'http://127.0.0.1:3107','Content-Type':'application/json'},route)).status,204,method+' '+route+' same-origin');
+  }
+});
 const codeDirectives=load('lib/directive-code.ts');
 test('directives in fenced, inline, indented and nested Markdown code do not execute',()=>{
   let writes=0;
