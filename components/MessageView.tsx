@@ -1,5 +1,5 @@
 "use client";
-import { memo } from "react";
+import { isValidElement, memo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentId, Message, ProjectFile } from "@/lib/types";
@@ -16,8 +16,34 @@ export type MsgActions = {
   stop: (m: Message) => void;
 };
 
+function nodeText(n: ReactNode): string {
+  if (typeof n === "string" || typeof n === "number") return String(n);
+  if (Array.isArray(n)) return n.map(nodeText).join("");
+  if (isValidElement(n)) return nodeText((n.props as { children?: ReactNode }).children);
+  return "";
+}
+
+/** Fenced code block with its own "Copy code" button: copies only the code (no fences, no surrounding text). */
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const first = Array.isArray(children) ? children[0] : children;
+  const cls = isValidElement(first) ? String((first.props as { className?: string }).className || "") : "";
+  const lang = /language-(\S+)/.exec(cls)?.[1] || "text";
+  const code = nodeText(children).replace(/\n$/, "");
+  return (
+    <div className="codeblock">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="font-mono text-[11px] uppercase tracking-wider text-mute">{lang}</span>
+        <CopyBtn label="Copy code" title="Copy only this code block (no fences, no surrounding text)" text={code} />
+      </div>
+      <pre>{children}</pre>
+    </div>
+  );
+}
+
+const MD_COMPONENTS = { pre: CodeBlock };
+
 const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>;
+  return <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm]} components={MD_COMPONENTS}>{text}</ReactMarkdown></div>;
 });
 
 const JOB: Record<string, string> = { review: "reviewing", handoff: "implementing", parallel: "responding", single: "responding" };
@@ -112,7 +138,7 @@ export function MessageView({ m, a, flash, savedDecision, files, anchor = true }
                 </>
               );
             })()}
-            <CopyBtn text={m.content} title="Copy this whole message" />
+            <CopyBtn label="Copy message" text={m.content} title="Copy this whole message" />
           </div>
         )}
       </div>

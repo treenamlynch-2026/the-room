@@ -33,6 +33,7 @@ body { font-family: var(--font-sans); }
 .md code { font-family: var(--font-mono); font-size: 0.88em; background: #1C2533; padding: 0.1em 0.35em; border-radius: 4px; }
 .md pre { background: #0B1016; border: 1px solid var(--color-line2); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
 .md pre code { background: none; padding: 0; }
+.md .codeblock { margin-top: 0.6em; }
 .md blockquote { border-left: 3px solid var(--color-line2); padding-left: 0.8em; color: var(--color-mute); }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .md th, .md td { border: 1px solid var(--color-line2); padding: 4px 8px; }
