@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream, type PDFObject } from "pdf-lib";
 import type { ToolCtx } from "../types";
-import { ALWAYS_HIDDEN, CODE_HIDDEN, ROOM_ROOT, SHARED, listRoots, memberFolder, roomSubfolders, type Root } from "./config";
+import { ALWAYS_HIDDEN, CODE_HIDDEN, ROOM_ROOT, SHARED, listRoots, memberFolder, protectedSegment, roomSubfolders, type Root } from "./config";
 
 /**
  * Folder tools. Paths always start with a root name ("Room Code/...", "Room/Shared/...", or a read-only folder's name).
@@ -72,6 +72,7 @@ export function resolveInRoots(p: unknown): { abs: string; root: Root; rel: stri
   catch { throw new ToolError(`Not found: ${p}`); }
   if (!isInside(rootReal, real)) throw new ToolError(`Outside the allowed folders: ${p}`);
   const rel = path.relative(rootReal, real);
+  if (root.kind === "read" && protectedSegment(rootReal)) throw new ToolError(`That folder is protected (keys, passwords or system files): ${p}`);
   if (hiddenIn(root, rel)) throw new ToolError(`That is private (keys, passwords, app data, or the Room's own conversations): ${p}`);
   return { abs: real, root, rel };
 }

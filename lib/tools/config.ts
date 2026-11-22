@@ -23,6 +23,16 @@ export const CODE_HIDDEN = /^(\.env.*|data|node_modules|\.git|\.next|room\.confi
  * keys, passwords, browser/app data, system folders.
  */
 export const ALWAYS_HIDDEN = /^(\.env.*|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.git-credentials|\.npmrc|\.netrc|AppData|Application Data|Local Settings|\$Recycle\.Bin|System Volume Information|Windows|pagefile\.sys|hiberfil\.sys|swapfile\.sys|.*\.(pem|key|pfx|p12|kdbx|ppk)|id_(rsa|dsa|ecdsa|ed25519).*|credentials(\.json)?|secrets?(\.json|\.ya?ml)?)$/i;
+
+/** The first ALWAYS_HIDDEN segment in a folder's own path (resolved and real/symlink-resolved forms), or null. */
+export function protectedSegment(p: string): string | null {
+  const forms = new Set<string>([path.resolve(p)]);
+  try { forms.add(fs.realpathSync(p)); } catch { /* missing path: resolved form is still checked */ }
+  for (const f of forms)
+    for (const seg of f.split(/[\\/]+/).filter(Boolean))
+      if (ALWAYS_HIDDEN.test(seg)) return seg;
+  return null;
+}
 export const SHARED = "Shared";
 
 export const CONFIG_PATH = () => path.resolve(process.env.ROOM_CONFIG || path.join(process.cwd(), "room.config.json"));
@@ -41,6 +51,10 @@ export function loadConfig(): RoomConfig {
 export function saveConfig(c: { readFolders: unknown; workspace: unknown }): RoomConfig {
   const reads = [...new Set((Array.isArray(c.readFolders) ? c.readFolders : []).map((p) => (typeof p === "string" ? path.resolve(p.trim()) : "")).filter(Boolean))];
   for (const p of reads) if (!isDir(p)) throw new Error(`Not a folder: ${p}`);
+  for (const p of reads) {
+    const hit = protectedSegment(p);
+    if (hit) throw new Error(`"${p}" is, or is inside, a protected folder ("${hit}") that can hold keys, passwords or system files. Pick a different folder.`);
+  }
   const ws = typeof c.workspace === "string" && c.workspace.trim() ? path.resolve(c.workspace.trim()) : null;
   if (ws && !isDir(ws)) throw new Error(`Not a folder: ${ws}`);
   if (ws && reads.some((r) => r === ws)) throw new Error("The Room folder can't also be a read-only folder.");
@@ -66,6 +80,8 @@ export function listRoots(): Root[] {
   const roots: Root[] = [{ name: CODE_ROOT, path: process.cwd(), kind: "code" }];
   for (const p of c.readFolders) {
     if (!isDir(p)) { console.warn(`[room] read-only folder missing, skipped: ${p}`); continue; }
+    const hit = protectedSegment(p);
+    if (hit) { console.warn(`[room] read-only folder skipped (inside protected "${hit}"): ${p}`); continue; }
     const base = (path.basename(p) || p).replace(/[\\/]/g, "_");
     let name = base, n = 2;
     while (used.has(name.toLowerCase())) name = `${base} (${n++})`;
