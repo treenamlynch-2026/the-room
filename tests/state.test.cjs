@@ -185,4 +185,60 @@ test('system prompt lists open tasks with 8-char ids after decisions, before the
   assert.match(system(p.id),/\(\+4 more not shown\)/);
   db.updateTask(open.id,{status:'done'});
 });
+// --- Prompt-cache split: stable system prefix vs. volatile tail ---
+const req = (pid, history = []) => context.buildRequest(pid,'claude',history,new AbortController().signal);
+const msgs = (pid, n) => Array.from({length:n},(_,i)=>({id:'m'+i,projectId:pid,author:'human',content:'hello '+i,createdAt:new Date(2026,0,1,0,i).toISOString()}));
+const split = (r) => [r.system.slice(0,r.systemVolatileFrom), r.system.slice(r.systemVolatileFrom)];
+process.env.MOCK_AGENTS = '1'; process.env.MOCK_DELAY_MS = '1';
+const adapters = load('lib/agents/adapters.ts',{
+  '../keys':{anthropicClient:()=>null,openaiClient:()=>null,keyInfo:()=>({})},
+  '../members':members,
+  '../tools':{MAX_TOOL_ROUNDS:()=>0,TOOLS:[],runTool:async()=>({ok:true,text:''}),toolNote:()=>'',toolsEnabled:()=>false}});
+
+test('cache split: stable + volatile slices concatenate back to exactly system',()=>{
+  const p = db.createProject('Cache concat scratch');
+  db.createDecision(p.id,'Keep it');
+  db.createTask(p.id,{title:'Do a thing',owner:'claude',createdBy:'human'});
+  db.updateProject(p.id,{conversationSummary:'We met.'});
+  const r = req(p.id, msgs(p.id,40));
+  assert.equal(typeof r.systemVolatileFrom,'number');
+  const [s,v] = split(r);
+  assert.equal(s + v, r.system);
+  assert.ok(s.endsWith('- Keep it'),'stable slice ends exactly at the end of the last stable layer');
+  assert.ok(v.startsWith('\n\n# Open tasks (this project)'),'volatile slice starts at the layer separator');
+  assert.match(v,/# Summary of earlier conversation/); assert.match(v,/older messages are not shown/);
+  const b = adapters.systemBlocks(r);
+  assert.equal(b.length,2);
+  assert.equal(b[0].cache_control?.type,'ephemeral'); assert.equal(b[1].cache_control,undefined);
+  assert.equal(b[0].text + b[1].text, r.system);
+});
+test('cache split: changing a task or adding a message changes only the volatile slice',()=>{
+  const p = db.createProject('Cache stable scratch');
+  db.createDecision(p.id,'Stable decision');
+  const t = db.createTask(p.id,{title:'First',owner:'claude',createdBy:'human'});
+  const a = req(p.id, msgs(p.id,35));
+  db.updateTask(t.id,{status:'doing',title:'First, renamed'});
+  const b = req(p.id, msgs(p.id,35));
+  const c = req(p.id, msgs(p.id,36)); // one more message: the "(N older messages ...)" line changes
+  const [sa,va] = split(a), [sb,vb] = split(b), [sc,vc] = split(c);
+  assert.equal(sb, sa); assert.equal(sc, sa);
+  assert.notEqual(vb, va); assert.notEqual(vc, vb);
+  assert.match(va,/\(5 older messages/); assert.match(vc,/\(6 older messages/);
+});
+test('cache split: no tasks, no summary, no older-messages line → field omitted, single cached block',()=>{
+  const p = db.createProject('Cache none scratch');
+  db.createDecision(p.id,'Only stable');
+  const r = req(p.id, msgs(p.id,3));
+  assert.equal(r.systemVolatileFrom, undefined); assert.ok(!('systemVolatileFrom' in r));
+  const b = adapters.systemBlocks(r);
+  assert.equal(b.length,1); assert.equal(b[0].text, r.system); assert.equal(b[0].cache_control?.type,'ephemeral');
+});
+test('complete() through the mock adapter still works with the full system string',async()=>{
+  const p = db.createProject('Cache mock scratch');
+  db.createTask(p.id,{title:'Mock task',owner:'claude',createdBy:'human'});
+  const r = req(p.id, msgs(p.id,2));
+  assert.equal(typeof r.systemVolatileFrom,'number');
+  const out = await adapters.complete('claude', r);
+  assert.match(out,/Mock Claude reply/); assert.match(out,/hello 1/);
+});
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });

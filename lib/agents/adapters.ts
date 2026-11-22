@@ -129,6 +129,21 @@ export const openaiAdapter: AgentAdapter = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type OpenAIResponse = { model: string; usage?: { input_tokens: number; output_tokens: number } | null; output: any[] };
 
+/**
+ * Anthropic system blocks. With `systemVolatileFrom`, the stable prefix gets the cache breakpoint and the
+ * changing tail (tasks, summary, older-messages line) follows uncached, so tail changes don't re-cache the prefix.
+ */
+export function systemBlocks(req: Pick<AgentRequest, "system" | "systemVolatileFrom">): Anthropic.TextBlockParam[] {
+  const i = req.systemVolatileFrom;
+  if (i === undefined || i <= 0 || i >= req.system.length) return [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }];
+  const stable = req.system.slice(0, i), volatile = req.system.slice(i);
+  if (!volatile.trim()) return [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }];
+  return [
+    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
+    { type: "text", text: volatile },
+  ];
+}
+
 export const anthropicAdapter: AgentAdapter = {
   id: "claude",
   async *send(req): AsyncIterable<AgentEvent> {
@@ -145,7 +160,7 @@ export const anthropicAdapter: AgentAdapter = {
           {
             model: req.model,
             max_tokens: Number(process.env.ANTHROPIC_MAX_TOKENS) || 8000,
-            system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+            system: systemBlocks(req),
             messages,
             ...(offerTools ? { tools } : {}),
           },

@@ -108,6 +108,9 @@ Tools: list_roots, list_dir, read_text, pdf_info, pdf_inventory, write_file, mak
     parts.push("# Project files (source material)\n" + blocks.join("\n\n"));
   }
 
+  // Everything above is stable (cached); everything pushed below changes often.
+  const stableCount = parts.length;
+
   // Open tasks. Changes often, so it sits after the stable layers (rules, canon, decisions, files) and before the summary.
   const openTasks = state.tasks.filter((t) => !t.archived && t.status !== "done").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   if (openTasks.length) {
@@ -159,5 +162,8 @@ Tools: list_roots, list_dir, read_text, pdf_info, pdf_inventory, write_file, mak
     turns.push({ role: h.role, content: p });
   });
 
-  return { model: model || project.models[self], system: parts.join("\n\n"), turns, signal };
+  // The stable slice ends exactly at the end of the last stable layer; the volatile slice starts with its "\n\n" separator.
+  const system = parts.join("\n\n");
+  const systemVolatileFrom = parts.length > stableCount ? parts.slice(0, stableCount).join("\n\n").length : undefined;
+  return { model: model || project.models[self], system, ...(systemVolatileFrom !== undefined ? { systemVolatileFrom } : {}), turns, signal };
 }

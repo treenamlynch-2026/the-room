@@ -118,6 +118,11 @@ export type Turn = { role: "user" | "assistant"; content: string | Part[] };
 export type AgentRequest = {
   model: string;
   system: string;
+  /**
+   * Character index in `system` where the often-changing part (open tasks, summary, "older messages" line) starts.
+   * `system.slice(0, i)` is stable and cacheable; `system.slice(i)` is not. Omitted when nothing volatile was added.
+   */
+  systemVolatileFrom?: number;
   /** Conversation turns from this agent's point of view. Other participants arrive as labeled user turns. */
   turns: Turn[];
   signal: AbortSignal;
