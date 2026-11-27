@@ -298,4 +298,109 @@ test('spend totals: today counts new replies across projects, skips human messag
   assert.equal(usage.rangeStart('month',now), new Date(2026,10,1).toISOString());
   assert.equal(usage.rangeStart('all',now), null);
 });
+// --- Handoff core (lib/handoff.ts): names, caps, front matter, code-written sections, .prev, no overwrite ---
+const limits = load('lib/handoff-limits.ts');
+const handoffDirScratch = path.join(scratch,'handoff-shared');
+const handoff = load('lib/handoff.ts',{'./handoff-limits':limits,
+  './tools/config':{SHARED:'Shared',listRoots:()=>[]}});
+const freshDir = (n) => { const d = path.join(handoffDirScratch,n); fs.rmSync(d,{recursive:true,force:true}); fs.mkdirSync(d,{recursive:true}); return d; };
+const plain = (x) => JSON.parse(JSON.stringify(x)); // objects from the vm realm fail strict deepEqual
+const meta = {title:'Paint lab plan',projectId:'p-1',projectName:'Hal',savedAt:'2026-11-27T10:00:00.000Z'};
+
+test('handoff names are sanitised: no separators, no .., fixed prefix and extension',()=>{
+  assert.equal(handoff.handoffFileName('Paint Lab: Episode 1!'),'handoff-paint-lab-episode-1.md');
+  assert.equal(handoff.handoffFileName('handoff-already.md'),'handoff-already.md');
+  assert.equal(handoff.handoffFileName('../../etc/passwd'),'handoff-etc-passwd.md');
+  assert.equal(handoff.handoffFileName('a\\b/c'),'handoff-a-b-c.md');
+  assert.equal(handoff.handoffFileName('Crêpes'),'handoff-crepes.md');
+  for (const bad of ['', '   ', '...', '/', '中文']) assert.throws(()=>handoff.handoffFileName(bad),e=>e.code==='bad_name');
+  assert.throws(()=>handoff.handoffFileName('x'.repeat(limits.HANDOFF_SLUG_MAX+1)),e=>e.code==='bad_name');
+  assert.throws(()=>handoff.handoffPath(handoffDirScratch,'../handoff-x.md'),e=>e.code==='bad_name');
+  assert.throws(()=>handoff.handoffPath(handoffDirScratch,'handoff-x.md.prev'),e=>e.code==='bad_name');
+});
+test('size check reports chars, cap and how much is over',()=>{
+  assert.deepEqual(plain(handoff.sizeCheck('abc',5)),{chars:3,cap:5,over:0,ok:true});
+  assert.deepEqual(plain(handoff.sizeCheck('abcdefg',5)),{chars:7,cap:5,over:2,ok:false});
+  assert.equal(handoff.sizeCheck('x'.repeat(limits.HANDOFF_MAX_CHARS)).ok,true);
+  assert.equal(handoff.sizeCheck('x'.repeat(limits.HANDOFF_MAX_CHARS+1)).over,1);
+});
+test('front matter round-trips and only the top block is read',()=>{
+  const fm = handoff.buildFrontMatter({...meta,title:'Two\nlines'});
+  assert.deepEqual(plain(handoff.parseFrontMatter(fm+'# Body\n---\ntitle: fake\n---\n')),{...meta,title:'Two lines'});
+  assert.deepEqual(plain(handoff.parseFrontMatter('# no front matter')),{});
+  assert.equal(handoff.stripFrontMatter(fm+'body').trim(),'body');
+});
+test('code-written sections keep every active decision and open task, and flag overflow instead of dropping',()=>{
+  const ds = Array.from({length:limits.SECTION_LINE_CAPS.decisions+2},(_,i)=>({id:'d'+i,projectId:'p',text:'Decision '+i+'\nsecond line',archived:i===0,createdAt:'2026-11-0'+((i%9)+1)+'T00:00:00Z'}));
+  const ts = [{id:'t1',projectId:'p',title:'Open one',notes:'',owner:'claude',status:'todo',archived:false,createdAt:'2026-11-20T00:00:00Z',updatedAt:''},
+    {id:'t2',projectId:'p',title:'Finished',notes:'',owner:'human',status:'done',archived:false,createdAt:'2026-11-20T00:00:00Z',updatedAt:''},
+    {id:'t3',projectId:'p',title:'Archived',notes:'',owner:'human',status:'blocked',archived:true,createdAt:'2026-11-20T00:00:00Z',updatedAt:''}];
+  const c = handoff.codeSections(ds,ts,o=>o==='claude'?'Claude':o);
+  const dl = c.decisions.split('\n');
+  assert.equal(dl.length, ds.length-1);                // archived left out, nothing else dropped
+  assert.ok(dl.every(l=>/^- 2026-11-\d\d: Decision \d+ second line$/.test(l)));
+  assert.doesNotMatch(c.decisions,/Decision 0\b/);
+  assert.equal(c.tasks,'- 2026-11-20 [todo] (Claude) Open one');
+  assert.deepEqual(plain(c.overflow),[{section:'decisions',lines:ds.length-1,cap:limits.SECTION_LINE_CAPS.decisions}]);
+  const empty = handoff.codeSections([],[]);
+  assert.equal(empty.decisions,'- (none)'); assert.equal(empty.tasks,'- (none)');
+});
+test('assembled handoff uses database Decisions/tasks, keeps unknown AI sections, fixed order',()=>{
+  const code = handoff.codeSections([{id:'d',projectId:'p',text:'From DB',archived:false,createdAt:'2026-11-27T00:00:00Z'}],[]);
+  const ai = '## Where we stopped\nMid build.\n## Decisions\n- AI made this up\n## Next step\n- Step 2\n## Extra notes\nKeep me';
+  const r = handoff.assembleHandoff(meta, ai, code);
+  assert.match(r.text,/- 2026-11-27: From DB/);
+  assert.doesNotMatch(r.text,/AI made this up/);
+  assert.deepEqual(plain(r.replaced),['Decisions']);
+  assert.match(r.text,/## Extra notes\nKeep me/);
+  const order = [...r.text.matchAll(/^## (.+)$/gm)].map(m=>m[1]);
+  assert.deepEqual(plain(order.slice(0,8)),['Where we stopped','Decisions','Open tasks','Open questions','Ruled out','Settled specifics','Files referenced','Next step']);
+  assert.equal(handoff.parseFrontMatter(r.text).projectId,'p-1');
+  const many = '## Open questions\n'+Array.from({length:limits.SECTION_LINE_CAPS.openQuestions+1},(_,i)=>'- q'+i).join('\n');
+  const r2 = handoff.assembleHandoff(meta, many, code);
+  assert.ok(r2.overflow.some(o=>o.section==='openQuestions'));
+  assert.match(r2.text,new RegExp('- q'+limits.SECTION_LINE_CAPS.openQuestions)); // over the cap, still kept
+});
+test('Save as new never overwrites; Update needs an existing file and keeps one .prev',()=>{
+  const d = freshDir('write');
+  const f = handoff.handoffFileName('Plan');
+  const w1 = handoff.writeHandoff(d,{file:f,mode:'new',text:'v1'});
+  assert.equal(w1.prev,null);
+  assert.throws(()=>handoff.writeHandoff(d,{file:f,mode:'new',text:'v2'}),e=>e.code==='exists');
+  assert.equal(fs.readFileSync(path.join(d,f),'utf8'),'v1');
+  assert.throws(()=>handoff.writeHandoff(d,{file:'handoff-nope.md',mode:'update',text:'x'}),e=>e.code==='missing');
+  handoff.writeHandoff(d,{file:f,mode:'update',text:'v2'});
+  assert.equal(fs.readFileSync(path.join(d,f),'utf8'),'v2');
+  assert.equal(fs.readFileSync(path.join(d,f+'.prev'),'utf8'),'v1');
+  handoff.writeHandoff(d,{file:f,mode:'update',text:'v3'});
+  assert.equal(fs.readFileSync(path.join(d,f+'.prev'),'utf8'),'v2');  // one .prev, replaced
+  assert.deepEqual(fs.readdirSync(d).sort(),[f,f+'.prev'].sort());           // no temp files left, nothing else written
+});
+test('over the cap is refused unless the human chose Save anyway; nothing is cut',()=>{
+  const d = freshDir('cap');
+  const big = 'x'.repeat(limits.HANDOFF_MAX_CHARS+5);
+  assert.throws(()=>handoff.writeHandoff(d,{file:'handoff-big.md',mode:'new',text:big}),e=>e.code==='over_cap');
+  assert.equal(fs.existsSync(path.join(d,'handoff-big.md')),false);
+  const w = handoff.writeHandoff(d,{file:'handoff-big.md',mode:'new',text:big,allowOverCap:true});
+  assert.equal(w.over,5);
+  assert.equal(fs.readFileSync(path.join(d,'handoff-big.md'),'utf8').length,big.length);
+});
+test('listing reads front matter only, skips .prev and non-handoffs, puts this project first then newest',()=>{
+  const d = freshDir('list');
+  const put = (f,m,body='') => fs.writeFileSync(path.join(d,f),handoff.buildFrontMatter(m)+body);
+  put('handoff-old-mine.md',{...meta,title:'Old mine',savedAt:'2026-01-01T00:00:00Z'});
+  put('handoff-new-other.md',{...meta,title:'New other',projectId:'p-2',savedAt:'2026-11-26T00:00:00Z'});
+  put('handoff-mid-other.md',{...meta,title:'Mid other',projectId:'p-2',savedAt:'2026-06-01T00:00:00Z'});
+  fs.writeFileSync(path.join(d,'handoff-no-fm.md'),'# plain');
+  fs.writeFileSync(path.join(d,'handoff-old-mine.md.prev'),'old');
+  fs.writeFileSync(path.join(d,'notes.md'),'not a handoff');
+  const l = handoff.listHandoffs(d,'p-1');
+  assert.equal(l[0].title,'Old mine');
+  assert.deepEqual(plain(l.map(i=>i.file).filter(f=>f!=='handoff-no-fm.md')),['handoff-old-mine.md','handoff-new-other.md','handoff-mid-other.md']);
+  assert.ok(l.find(i=>i.file==='handoff-no-fm.md' && i.title==='no-fm' && i.projectId===null));
+  assert.equal(l.length,4);
+  assert.throws(()=>handoff.readHandoff(d,'handoff-missing.md'),e=>e.code==='missing');
+  assert.match(handoff.readHandoff(d,'handoff-old-mine.md'),/title: Old mine/);
+});
+test('handoffDir is null without a Room folder',()=>{ assert.equal(handoff.handoffDir(),null); });
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });
