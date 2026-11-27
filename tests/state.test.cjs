@@ -301,7 +301,8 @@ test('spend totals: today counts new replies across projects, skips human messag
 // --- Handoff core (lib/handoff.ts): names, caps, front matter, code-written sections, .prev, no overwrite ---
 const limits = load('lib/handoff-limits.ts');
 const handoffDirScratch = path.join(scratch,'handoff-shared');
-const handoff = load('lib/handoff.ts',{'./handoff-limits':limits,
+const handoffName = load('lib/handoff-name.ts',{'./handoff-limits':limits});
+const handoff = load('lib/handoff.ts',{'./handoff-limits':limits,'./handoff-name':handoffName,
   './tools/config':{SHARED:'Shared',listRoots:()=>[]}});
 const freshDir = (n) => { const d = path.join(handoffDirScratch,n); fs.rmSync(d,{recursive:true,force:true}); fs.mkdirSync(d,{recursive:true}); return d; };
 const plain = (x) => JSON.parse(JSON.stringify(x)); // objects from the vm realm fail strict deepEqual
@@ -403,4 +404,55 @@ test('listing reads front matter only, skips .prev and non-handoffs, puts this p
   assert.match(handoff.readHandoff(d,'handoff-old-mine.md'),/title: Old mine/);
 });
 test('handoffDir is null without a Room folder',()=>{ assert.equal(handoff.handoffDir(),null); });
+// --- Step 2: draft input + save route (server rebuilds Decisions/tasks, re-checks overwrite and cap) ---
+const roomScratch = path.join(scratch,'handoff-room'); fs.mkdirSync(path.join(roomScratch,'Shared'),{recursive:true});
+const handoffRoom = load('lib/handoff.ts',{'./handoff-limits':limits,'./handoff-name':handoffName,
+  './tools/config':{SHARED:'Shared',listRoots:()=>[{name:'Room',path:roomScratch,kind:'room'}]}});
+const draftLib = load('lib/handoff-draft.ts',{'./members':members,'./handoff-limits':limits,'./handoff':handoffRoom});
+const http = load('lib/http.ts');
+const routeStubs = {'@/lib/db':db,'@/lib/http':http,'@/lib/handoff':handoffRoom,'@/lib/handoff-name':handoffName,'@/lib/handoff-limits':limits,'@/lib/handoff-draft':draftLib};
+const saveRoute = load('app/api/projects/[id]/handoff/route.ts',routeStubs);
+let draftCalls = 0;
+const draftRoute = load('app/api/projects/[id]/handoff/draft/route.ts',{...routeStubs,'@/lib/agents/adapters':{complete:async(agent,req)=>{draftCalls++;return '## Where we stopped\n- Mid test\n## Decisions\n- invented by AI';}}});
+const call = (mod,id,body,method='POST') => mod[method](new Request('http://x',method==='GET'?{}:{method,body:JSON.stringify(body)}),{params:Promise.resolve({id})});
+
+test('draft input: summary + recent window, sized and never cut; system prompt excludes Room info',()=>{
+  const p = db.createProject('Draft input scratch');
+  for (let i=0;i<5;i++) db.insertMessage({projectId:p.id,author:i%2?'claude':'human',content:'msg '+i,status:'complete'});
+  const s = db.getState(p.id);
+  const inp = draftLib.draftInput(s,{recent:3});
+  assert.equal(inp.messages,3);
+  assert.match(inp.text,/msg 4/); assert.doesNotMatch(inp.text,/msg 1\b/);
+  assert.equal(inp.cap,limits.DRAFT_INPUT_MAX_CHARS);
+  const sys = draftLib.draftSystem(false);
+  assert.match(sys,/ONLY this chat/); assert.match(sys,/Do NOT write Decisions or Open tasks/);
+  const big = draftLib.draftInput(s,{currentHandoff:'x'.repeat(limits.DRAFT_INPUT_MAX_CHARS)});
+  assert.ok(big.over>0); assert.ok(big.text.includes('x'.repeat(limits.DRAFT_INPUT_MAX_CHARS)));
+});
+test('draft route: one AI call, writes nothing; save route uses DB decisions, refuses overwrite, keeps .prev',async()=>{
+  const p = db.createProject('Save route scratch');
+  db.createDecision(p.id,'Real decision from DB');
+  const before = fs.readdirSync(path.join(roomScratch,'Shared')).length;
+  draftCalls = 0;
+  const d = await call(draftRoute,p.id,{title:'Route test'});
+  assert.equal(d.status,200); assert.equal(draftCalls,1);
+  const dj = await d.json();
+  assert.match(dj.preview,/Real decision from DB/); assert.doesNotMatch(dj.preview,/invented by AI/);
+  assert.equal(fs.readdirSync(path.join(roomScratch,'Shared')).length,before); // draft wrote nothing
+  // the browser cannot smuggle decisions in: aiMarkdown's Decisions section is ignored
+  let r = await call(saveRoute,p.id,{title:'Route test',mode:'new',aiMarkdown:'## Decisions\n- fake\n## Next step\n- go'});
+  assert.equal(r.status,200);
+  const file = (await r.json()).file; assert.equal(file,'handoff-route-test.md');
+  const saved = fs.readFileSync(path.join(roomScratch,'Shared',file),'utf8');
+  assert.match(saved,/Real decision from DB/); assert.doesNotMatch(saved,/- fake/);
+  assert.equal(handoff.parseFrontMatter(saved).projectId,p.id);
+  r = await call(saveRoute,p.id,{title:'Route test',mode:'new',aiMarkdown:'x'}); assert.equal(r.status,409);
+  r = await call(saveRoute,p.id,{title:'x',mode:'update',file:'../evil.md',aiMarkdown:'x'}); assert.equal(r.status,400);
+  r = await call(saveRoute,p.id,{title:'Route test',mode:'update',file,aiMarkdown:'y'.repeat(limits.HANDOFF_MAX_CHARS)}); assert.equal(r.status,413);
+  r = await call(saveRoute,p.id,{title:'Route test',mode:'update',file,aiMarkdown:'## Next step\n- v2'}); assert.equal(r.status,200);
+  assert.equal(fs.readFileSync(path.join(roomScratch,'Shared',file+'.prev'),'utf8'),saved);
+  const list = await (await call(saveRoute,p.id,null,'GET')).json();
+  assert.equal(list.roomFolder,true); assert.equal(list.items[0].file,file);
+  r = await call(draftRoute,p.id,{updateFile:'handoff-not-there.md'}); assert.equal(r.status,404);
+});
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });

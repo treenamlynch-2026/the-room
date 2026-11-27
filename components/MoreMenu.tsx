@@ -5,8 +5,8 @@ import { copyText } from "./ui";
 type Item = { label: string; hint: string; onClick?: () => void | Promise<void>; href?: string; danger?: boolean; disabled?: boolean };
 
 /** Header "⋯ More" menu: less-used actions live here so the header stays short. */
-export function MoreMenu({ onModels, onSearch, latestRound, exportHref, onHardReset, resetting }: {
-  onModels: () => void; onSearch: () => void; latestRound: () => string; exportHref: string | null;
+export function MoreMenu({ onModels, onSearch, latestRound, exportHref, onSaveHandoff, onHardReset, resetting }: {
+  onModels: () => void; onSearch: () => void; latestRound: () => string; exportHref: string | null; onSaveHandoff: (() => void) | null;
   onHardReset: () => void; resetting: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -28,6 +28,7 @@ export function MoreMenu({ onModels, onSearch, latestRound, exportHref, onHardRe
     { label: "Search conversation", hint: "Find a message", onClick: () => { close(); onSearch(); } },
     { label: copied === "ok" ? "Copied ✓" : copied === "fail" ? "Copy failed" : "Copy latest", hint: "Your last message + replies",
       onClick: async () => { const ok = await copyText(latestRound()); setCopied(ok ? "ok" : "fail"); setTimeout(() => { setCopied(""); close(); }, 900); } },
+    ...(onSaveHandoff ? [{ label: "Save handoff", hint: "End of meeting: save this chat", onClick: () => { close(); onSaveHandoff(); } } as Item] : []),
     ...(exportHref ? [{ label: "Export .md", hint: "Download this project", href: exportHref } as Item] : []),
     "sep",
     { label: resetting ? "Resetting…" : "Hard reset", hint: "Stop replies, reconnect AIs, reload", danger: true, disabled: resetting, onClick: () => { close(); onHardReset(); } },
@@ -43,7 +44,7 @@ export function MoreMenu({ onModels, onSearch, latestRound, exportHref, onHardRe
 
   return (
     <div ref={ref} className="relative">
-      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} title="More: compare models, search, copy, export, hard reset"
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} title="More: compare models, search, copy, save handoff, export, hard reset"
         className="inline-flex h-10 items-center rounded-lg border border-line2 px-3 text-sm font-semibold text-[#B4BDC9] hover:bg-[#1C2533]">⋯</button>
       {open && (
         <div role="menu" aria-label="More" onKeyDown={keys}

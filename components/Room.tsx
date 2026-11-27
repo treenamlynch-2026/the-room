@@ -10,6 +10,7 @@ import { TaskPanel, openTaskCount } from "./Tasks";
 import { SpendBadge } from "./Usage";
 import { MoreMenu } from "./MoreMenu";
 import { ModelsDialog } from "./ModelsDialog";
+import { HandoffDialog } from "./HandoffDialog";
 import { AGENT_LABEL, Btn, Dot, Icon, IconBtn, NAME, OTHER, Resizer, excerpt, fmtTime } from "./ui";
 
 const LEFT_W = 232, RIGHT_W = 330;
@@ -54,6 +55,7 @@ export default function Room() {
   const [drawer, setDrawer] = useState(false);
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [needsFolders, setNeedsFolders] = useState(false);
   useEffect(() => { api<{ needsSetup: boolean }>("/api/settings/folders").then((d) => setNeedsFolders(d.needsSetup)).catch(() => {}); }, []);
   const [brainSheet, setBrainSheet] = useState(false);
@@ -521,7 +523,7 @@ export default function Room() {
             Folders{needsFolders ? " ●" : ""}
           </button>
           <MoreMenu onModels={() => setModelsOpen(true)} onSearch={() => setSearchOpen(true)} latestRound={latestRound}
-            exportHref={pid ? `/api/projects/${pid}/export` : null} onHardReset={hardReset} resetting={resetting} />
+            exportHref={pid ? `/api/projects/${pid}/export` : null} onSaveHandoff={pid ? () => setHandoffOpen(true) : null} onHardReset={hardReset} resetting={resetting} />
           <IconBtn label="Open project brain" onClick={() => setBrainSheet(true)} className="xl:hidden">{Icon.brain}</IconBtn>
         </header>
 
@@ -533,6 +535,7 @@ export default function Room() {
         )}
         {foldersOpen && <FoldersDialog onClose={() => setFoldersOpen(false)} onSaved={(d) => setNeedsFolders(d.needsSetup)} />}
         {modelsOpen && <ModelsDialog project={state?.project ?? null} onClose={() => setModelsOpen(false)} />}
+        {handoffOpen && pid && state && <HandoffDialog key={pid} pid={pid} projectName={state.project.name} onClose={() => setHandoffOpen(false)} />}
 
         {searchOpen && (
           <div className="border-b border-line bg-shell px-4 py-3 md:px-8">

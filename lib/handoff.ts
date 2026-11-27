@@ -1,38 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
 import { listRoots, SHARED } from "./tools/config";
-import { FRONT_MATTER_READ_BYTES, HANDOFF_MAX_CHARS, HANDOFF_SLUG_MAX, SECTION_LINE_CAPS } from "./handoff-limits";
+import { FRONT_MATTER_READ_BYTES, HANDOFF_MAX_CHARS, SECTION_LINE_CAPS } from "./handoff-limits";
 import type { Decision, Task } from "./types";
+import { HANDOFF_FILE_RE, HandoffError } from "./handoff-name";
 
 /**
  * Handoffs: one markdown file per saved chat, in <Room folder>/Shared/handoff-<slug>.md.
  * Only the human's click writes one. Nothing here deletes a file or cuts text to fit a limit.
  */
 
-export class HandoffError extends Error {
-  constructor(public code: "no_room_folder" | "bad_name" | "exists" | "missing" | "over_cap" | "unsafe_path", message: string) {
-    super(message);
-  }
-}
+export { HandoffError } from "./handoff-name";
 
 export type HandoffMeta = { title: string; projectId: string; projectName: string; savedAt: string };
 export type HandoffListItem = { file: string; title: string; projectId: string | null; projectName: string | null; savedAt: string | null; mtimeMs: number; bytes: number };
 
-/** handoff-<slug>.md, slug = lowercase letters/digits joined by single hyphens. */
-export const HANDOFF_FILE_RE = /^handoff-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
-
-/** Turn whatever the human typed into a safe file name. Throws HandoffError("bad_name") if nothing usable is left. */
-export function handoffFileName(name: string): string {
-  let s = String(name ?? "").trim().toLowerCase();
-  s = s.replace(/\.md$/, "").replace(/^handoff-/, "");
-  s = s.normalize("NFKD").replace(/[̀-ͯ]/g, "");
-  s = s.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  if (s.length > HANDOFF_SLUG_MAX) throw new HandoffError("bad_name", `Name is too long (${s.length} of ${HANDOFF_SLUG_MAX} characters after cleanup).`);
-  if (!s) throw new HandoffError("bad_name", "Name needs at least one letter or number.");
-  const file = `handoff-${s}.md`;
-  if (!HANDOFF_FILE_RE.test(file)) throw new HandoffError("bad_name", "Name could not be made safe.");
-  return file;
-}
+export { HANDOFF_FILE_RE, handoffFileName } from "./handoff-name";
 
 /** <Room folder>/Shared, or null when no Room folder is set. */
 export function handoffDir(): string | null {
@@ -166,7 +149,7 @@ const bulletCount = (body: string) => body.split(/\r?\n/).filter((l) => /^\s*[-*
 /**
  * Put a handoff together in the fixed section order.
  * AI text under a code-owned heading (Decisions / Open tasks) is NOT used and is reported in `replaced`.
- * AI headings that aren't known sections are kept at the end, never dropped.
+ * AI headings that aren't known sections (and text before the first heading, as "Other notes") are kept at the end, never dropped.
  */
 export function assembleHandoff(meta: HandoffMeta, aiMarkdown: string, code: { decisions: string; tasks: string; overflow: SectionOverflow[] }) {
   const ai = splitSections(aiMarkdown);
@@ -189,7 +172,7 @@ export function assembleHandoff(meta: HandoffMeta, aiMarkdown: string, code: { d
     const body = s.key === "decisions" ? code.decisions : s.key === "tasks" ? code.tasks : (byHeading.get(s.key) || "").trim() || "- (none)";
     parts.push(`## ${s.heading}`, body, "");
   }
-  for (const [h, b] of extra) parts.push(h ? `## ${h}` : "", b, "");
+  for (const [h, b] of extra) parts.push(`## ${h || "Other notes"}`, b, "");
   const text = parts.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
   return { text, overflow, replaced };
 }
