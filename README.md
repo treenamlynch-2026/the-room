@@ -13,6 +13,12 @@ A local, self-hosted chat room where one human directs two AI collaborators at o
 - **Project Brain:** Canon (rules sent on every call), Decisions, pinned files, per-project model choice. An authority order tells both AIs what wins in a conflict.
 - **Shared approvals:** the human and both AIs can approve messages, save Decisions and add Canon with plain-text directives (`[[APPROVE]]`, `[[DECISION: …]]`, `[[CANON: Title]] … [[/CANON]]`). Tags inside fenced, indented or inline Markdown code are removed before parsing. The human can remove anything.
 - **Files:** paste, drop or attach text, images, PDFs and video (frames + transcript).
+- **Tasks:** a task list in the left rail. You and both AIs can add and update tasks (`[[TASK: ...]]`, `[[TASK_UPDATE: ...]]`, `[[TASK_ARCHIVE: ...]]`); nothing is ever deleted, only archived. Open tasks ride along in the AIs' context.
+- **Projects and Decisions:** switch projects from the header; archive old Decisions so they leave the list and the AIs' context (restorable).
+- **Token tracker:** chat-size and cost gauges per AI, plus a spend badge in the header.
+- **Compare models:** a pop-up listing each model's best use, speed, memory size, list price and typical reply cost (header More menu).
+- **Handoffs:** save a chat as a reviewed handoff note (draft, preview, save) in the Room folder's `Shared` folder, so a new chat can pick up where the old one stopped.
+- **Copy code** button on every code block.
 - **Thread or Split view**, resizable/collapsible side panels, search, Markdown export, "Copy latest" for moving a round into another chat.
 
 Names are display-only and live in your `.env.local` (`HUMAN_NAME`, `OPENAI_AGENT_NAME`, `ANTHROPIC_AGENT_NAME`); run `npm run restart` (or rebuild) after changing them. Internally the agents' ids are `chatgpt` and `claude`.
