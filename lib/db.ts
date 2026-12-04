@@ -52,7 +52,10 @@ CREATE TABLE IF NOT EXISTS files (
 // Migrations for databases created by the first build.
 const addCol = (table: string, col: string, def: string) => {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-  if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  if (cols.some((c) => c.name === col)) return;
+  // `next build` loads this module in several workers at once: another one may add the column first.
+  try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`); }
+  catch (e) { if (!/duplicate column/i.test(e instanceof Error ? e.message : String(e))) throw e; }
 };
 addCol("projects", "model_chatgpt_deep", "TEXT");
 addCol("projects", "model_claude_deep", "TEXT");
