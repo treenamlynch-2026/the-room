@@ -1,6 +1,7 @@
+import { isSeatId } from "@/lib/settings";
 import { deleteTask, getTask, updateTask, type TaskPatch } from "@/lib/db";
 import { bad, json, type Ctx } from "@/lib/http";
-import { TASK_OWNERS, TASK_STATUSES, type TaskOwner, type TaskStatus } from "@/lib/types";
+import { TASK_STATUSES, type TaskOwner, type TaskStatus } from "@/lib/types";
 
 /** Partial patch: any of title, notes, owner, status, archived. */
 export async function PATCH(req: Request, { params }: Ctx) {
@@ -18,7 +19,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     patch.notes = body.notes.trim();
   }
   if (body.owner !== undefined) {
-    if (!TASK_OWNERS.includes(body.owner)) return bad(`owner must be one of ${TASK_OWNERS.join(", ")}`);
+    if (body.owner !== "human" && !isSeatId(body.owner)) return bad("owner must be human or one of the AIs");
     patch.owner = body.owner as TaskOwner;
   }
   if (body.status !== undefined) {

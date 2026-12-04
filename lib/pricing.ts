@@ -1,12 +1,14 @@
 import type { Usage } from "./types";
 
 /**
- * List prices in USD per 1M tokens, standard tier, checked 2026-11-22 against the providers' model pages:
- * platform.claude.com (Opus 5.5, Sonnet 5.5) and developers.openai.com (GPT-6.1 Sol, GPT-6 Astra).
+ * List prices in USD per 1M tokens, standard tier. Checked 2026-11-22: platform.claude.com (Opus 5.5, Sonnet 5.5),
+ * developers.openai.com (GPT-6.1 Sol, GPT-6 Astra). Checked 2026-12-04: grok.com/dashboard/models (Grok 4.7, 4.20) and
+ * Gemini 4 Argon's standard rate from 2026-12-01 (intro pricing ended 2026-11-30).
  * Prices change: edit this table when they do. Unknown models show "no price" instead of a guess.
  */
 export type Price = {
-  provider: "anthropic" | "openai";
+  /** Provider id from lib/providers.ts. */
+  provider: string;
   input: number;
   output: number;
   cacheRead: number;
@@ -31,6 +33,12 @@ export const PRICES: Record<string, Price> = {
     label: "GPT-6.1 Sol", speed: "Fast", bestFor: "Hard coding and professional work, for much less than Astra." },
   "gpt-6-astra": { provider: "openai", input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, window: 1_050_000, longContextOver: 272_000,
     label: "GPT-6 Astra", speed: "Fast", bestFor: "The hardest jobs: deep reasoning, research, big documents. Costs 5× Sol." },
+  "grok-4.7": { provider: "xai", input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2, window: 500_000,
+    label: "Grok 4.7", speed: "Not listed", bestFor: "xAI's flagship: long agent jobs, coding and real-world knowledge work." },
+  "grok-4.20": { provider: "xai", input: 1.25, output: 2.5, cacheRead: 0.2, cacheWrite: 1.25, window: 1_000_000,
+    label: "Grok 4.20", speed: "Fast", bestFor: "Cheaper Grok with twice the memory: good for long chats and tool use." },
+  "gemini-4-argon": { provider: "gemini", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, window: 1_048_576,
+    label: "Gemini 4 Argon", speed: "Not listed", bestFor: "Google's flagship reasoning model: hard code, long agent work, big documents." },
 };
 
 /** Cost of a "typical" Room reply on a model: reads 30K tokens (nothing cached), writes 1K. For comparing models. */

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentId, CanonEntry, Message, ProjectState } from "@/lib/types";
 import { api } from "./api";
-import { AGENT_LABEL, Btn, Dot, Toggle, excerpt } from "./ui";
+import { AGENT_LABEL, Btn, Dot, Toggle, activeIds, excerpt, toneOf } from "./ui";
 import { AgentGauges } from "./Usage";
 import { fmtUsd, priceFor, typicalCost } from "@/lib/pricing";
 
@@ -217,7 +217,7 @@ function AgentsTab({ state, reload, onStop, onRetry, onCompareModels }: { state:
   const [models, setModels] = useState<Record<AgentId, string[]> | null>(null);
   const [sumBusy, setSumBusy] = useState(false);
   const [sumErr, setSumErr] = useState("");
-  useEffect(() => { api<Record<AgentId, string[]>>("/api/models").then(setModels).catch(() => setModels({ chatgpt: [], claude: [] })); }, []);
+  useEffect(() => { api<Record<AgentId, string[]>>("/api/models").then(setModels).catch(() => setModels({})); }, []);
   const msgs = state.messages;
   const recentWindow = 30;
   const layers = [
@@ -230,7 +230,7 @@ function AgentsTab({ state, reload, onStop, onRetry, onCompareModels }: { state:
   ];
   return (
     <div className="flex flex-col gap-3">
-      {(["chatgpt", "claude"] as AgentId[]).map((a) => {
+      {activeIds().map((a) => {
         const mine = msgs.filter((m) => m.author === a);
         const live = mine.find((m) => m.status === "streaming" || m.status === "queued");
         const last = mine[mine.length - 1];
@@ -238,12 +238,12 @@ function AgentsTab({ state, reload, onStop, onRetry, onCompareModels }: { state:
         const cur = state.project.models[a];
         const curDeep = state.project.deepModels[a];
         const opts = (c: string) => Array.from(new Set([c, ...(models?.[a] || [])]));
-        const setModel = async (key: string, v: string) => { await api(`/api/projects/${state.project.id}`, { method: "PATCH", body: { [key]: v } }); await reload(); };
+        const setModel = async (deep: boolean, v: string) => { await api(`/api/projects/${state.project.id}`, { method: "PATCH", body: { model: { seat: a, value: v, deep } } }); await reload(); };
         const job = live ? ({ review: "Reviewing", handoff: "Implementing" } as Record<string, string>)[live.routing?.mode || ""] || "Responding" : null;
         return (
-          <div key={a} className={`flex flex-col gap-2 rounded-xl border bg-card p-3 ${live ? (a === "claude" ? "border-[#5A3F1C]" : "border-[#1E4A42]") : "border-[#222C3A]"}`}>
+          <div key={a} className={`flex flex-col gap-2 rounded-xl border bg-card p-3 ${live ? toneOf(a).border : "border-[#222C3A]"}`}>
             <div className="flex items-center gap-2">
-              <Dot className={a === "chatgpt" ? "bg-gpt" : "bg-cl"} />
+              <Dot className={toneOf(a).dot} />
               <strong className="text-sm">{AGENT_LABEL[a]}</strong>
               <span className="ml-auto font-mono text-[11px] text-mute">{live ? "streaming" : last?.status === "error" ? "error" : "idle"}</span>
             </div>
@@ -255,12 +255,12 @@ function AgentsTab({ state, reload, onStop, onRetry, onCompareModels }: { state:
                 title="Price, speed and what each model is best for">Compare models ›</button>
             )}
             <label className="text-xs text-mute">Everyday model
-              <select className={input} value={cur} onChange={(e) => setModel(a === "chatgpt" ? "modelChatgpt" : "modelClaude", e.target.value)}>
+              <select className={input} value={cur} onChange={(e) => setModel(false, e.target.value)}>
                 {opts(cur).map((o) => <option key={o} value={o}>{optLabel(o)}</option>)}
               </select>
             </label>
             <label className="text-xs text-mute">Deep model (Deep button / Deep review)
-              <select className={input} value={curDeep} onChange={(e) => setModel(a === "chatgpt" ? "modelChatgptDeep" : "modelClaudeDeep", e.target.value)}>
+              <select className={input} value={curDeep} onChange={(e) => setModel(true, e.target.value)}>
                 {opts(curDeep).map((o) => <option key={o} value={o}>{optLabel(o)}</option>)}
               </select>
             </label>
@@ -292,7 +292,7 @@ function AgentsTab({ state, reload, onStop, onRetry, onCompareModels }: { state:
           try { await api(`/api/projects/${state.project.id}/summarize`, { body: {} }); await reload(); }
           catch (e) { setSumErr(e instanceof Error ? e.message : String(e)); }
           setSumBusy(false);
-        }}>{sumBusy ? "Summarizing…" : "Summarize older messages (uses Claude)"}</Btn>
+        }}>{sumBusy ? "Summarizing…" : `Summarize older messages (uses ${AGENT_LABEL[activeIds().includes("claude") ? "claude" : activeIds()[0]] ?? "an AI"})`}</Btn>
         {sumErr && <p className="text-xs text-[#F2B8B8]">{sumErr}</p>}
       </div>
     </div>

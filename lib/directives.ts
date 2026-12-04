@@ -1,5 +1,6 @@
 import { createCanon, createDecision, createTask, getMessage, listTasks, updateMessage, updateTask, type TaskPatch } from "./db";
 import { AGENT_NAME, HUMAN_NAME } from "./members";
+import { allSeats } from "./settings";
 import type { AgentId, Message, Task, TaskOwner, TaskStatus } from "./types";
 import { stripCodeDirectives } from "./directive-code";
 
@@ -13,7 +14,7 @@ import { stripCodeDirectives } from "./directive-code";
  *   [[TASK_UPDATE: id | key=value | …]] change status, owner, title, notes or archived (true/false); unknown keys ignored
  *   [[TASK_ARCHIVE: id]]                archive a task
  * Task directives are one line each; id is the 8-character prefix shown in the "Open tasks" context layer and
- * resolves only against this project's tasks. Owner: the human's name, an AI's display name, or human/chatgpt/claude.
+ * resolves only against this project's tasks. Owner: the human's name, an AI's display name, or "human" / an AI's id.
  * At most 10 task actions per reply. There is deliberately NO delete directive: only the human deletes tasks (UI).
  * Directives are stripped from the stored reply and replaced by a short receipt:
  *   *Name saved: …; skipped: …*
@@ -27,11 +28,12 @@ const TASK_RE = /\[\[(TASK(?:_UPDATE|_ARCHIVE)?):\s*([^\]\n]*?)\s*\]\]/g;
 export function ownerLabel(o: TaskOwner): string {
   return o === "human" ? HUMAN_NAME() : AGENT_NAME[o];
 }
-/** Accepts ids (human, chatgpt, claude) or display names, case-insensitive. */
+/** Accepts ids ("human", any AI's id) or display names, case-insensitive. Switched-on AIs win a name clash. */
 export function parseOwner(raw: string): TaskOwner | null {
   const v = raw.trim().toLowerCase();
   if (!v) return null;
-  for (const o of ["human", "chatgpt", "claude"] as TaskOwner[]) if (v === o || v === ownerLabel(o).toLowerCase()) return o;
+  const seats = [...allSeats()].sort((a, b) => Number(b.enabled) - Number(a.enabled));
+  for (const o of ["human", ...seats.map((s) => s.id)] as TaskOwner[]) if (v === o || v === ownerLabel(o).toLowerCase()) return o;
   return null;
 }
 function parseStatus(raw: string): TaskStatus | null {
@@ -48,7 +50,8 @@ function resolveTask(projectId: string, raw: string): Task | "missing" | "ambigu
 const short = (s: string, n = 60) => (s.length > n ? s.slice(0, n) + "…" : s);
 
 export function applyDirectives(projectId: string, self: AgentId, msg: Message, trigger: Message, history: Message[], text: string): string {
-  const other: AgentId = self === "claude" ? "chatgpt" : "claude";
+  /** Any other AI (not the human, not the Room, not this AI). */
+  const isOther = (a: string) => a !== self && a !== "human" && a !== "system";
   const done: string[] = [];
   const skipped: string[] = [];
   let out = stripCodeDirectives(text);
@@ -127,10 +130,10 @@ export function applyDirectives(projectId: string, self: AgentId, msg: Message, 
 
   out = out.replace(/\[\[APPROVE\]\]/g, () => {
     let target = trigger.replyToId ? getMessage(trigger.replyToId) : null;
-    if (!target || target.author !== other) target = [...history].reverse().find((m) => m.author === other && m.status === "complete") || null;
-    if (target && target.author === other) {
+    if (!target || !isOther(target.author)) target = [...history].reverse().find((m) => isOther(m.author) && m.status === "complete") || null;
+    if (target && isOther(target.author)) {
       updateMessage(target.id, { approved: true, approvedBy: NAME[self] });
-      done.push(`approved ${NAME[other]}’s message (${target.id.slice(0, 8)})`);
+      done.push(`approved ${NAME[target.author]}’s message (${target.id.slice(0, 8)})`);
     }
     return "";
   });

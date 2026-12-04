@@ -2,15 +2,46 @@
 import { useState } from "react";
 import type { AgentId, Author } from "@/lib/types";
 
-// Display names only, set per install in .env.local. Internal ids stay "chatgpt" / "claude" (DB rows, API, routing).
-const GPT_NAME = process.env.NEXT_PUBLIC_OPENAI_AGENT_NAME || "GPT";
-const CLAUDE_NAME = process.env.NEXT_PUBLIC_ANTHROPIC_AGENT_NAME || "Claude";
-export const NAME: Record<Author, string> = { human: "You", chatgpt: GPT_NAME, claude: CLAUDE_NAME, system: "Room" };
-export const OTHER: Record<AgentId, AgentId> = { chatgpt: "claude", claude: "chatgpt" };
-export const AGENT_LABEL: Record<AgentId, string> = { chatgpt: GPT_NAME, claude: CLAUDE_NAME };
+/**
+ * The AIs in the room (seats) for the browser. Starts with the build-time names, then Room loads the real list from
+ * /api/settings/room (Options) and calls applySeats(). Internal ids ("claude", "grok", …) stay on DB rows and routing.
+ */
+export type Tone = "gpt" | "cl" | "gk" | "gm" | "lm" | "rs";
+export type SeatInfo = { id: string; name: string; provider: string; model: string; deepModel: string; tone: Tone; enabled: boolean };
 export const HUMAN_LABEL = process.env.NEXT_PUBLIC_HUMAN_NAME || "Human";
+const BOOT: SeatInfo[] = [
+  { id: "claude", name: process.env.NEXT_PUBLIC_ANTHROPIC_AGENT_NAME || "Claude", provider: "anthropic", model: "", deepModel: "", tone: "cl", enabled: true },
+  { id: "chatgpt", name: process.env.NEXT_PUBLIC_OPENAI_AGENT_NAME || "GPT", provider: "openai", model: "", deepModel: "", tone: "gpt", enabled: true },
+];
+export const SEATS: { all: SeatInfo[] } = { all: BOOT };
+export const NAME: Record<Author, string> = {};
+export const AGENT_LABEL: Record<AgentId, string> = {};
 /** Task owner display names: the human's own name, then each AI's display name. */
-export const OWNER_LABEL: Record<"human" | AgentId, string> = { human: HUMAN_LABEL, chatgpt: GPT_NAME, claude: CLAUDE_NAME };
+export const OWNER_LABEL: Record<string, string> = {};
+/** Swap in the seat list from the server. Objects are filled in place so every import sees the new names. */
+export function applySeats(list: SeatInfo[]) {
+  SEATS.all = list.length ? list : BOOT;
+  for (const o of [NAME, AGENT_LABEL, OWNER_LABEL]) for (const k of Object.keys(o)) delete o[k];
+  Object.assign(NAME, { human: "You", system: "Room" });
+  Object.assign(OWNER_LABEL, { human: HUMAN_LABEL });
+  for (const s of SEATS.all) { NAME[s.id] = s.name; AGENT_LABEL[s.id] = s.name; OWNER_LABEL[s.id] = s.name; }
+}
+applySeats(BOOT);
+/** Ids of the AIs that are on, in seat order. */
+export const activeIds = (): AgentId[] => SEATS.all.filter((s) => s.enabled).map((s) => s.id);
+export const isAI = (author: string) => author !== "human" && author !== "system";
+export const seatOf = (id: string) => SEATS.all.find((s) => s.id === id);
+
+/** Literal class names per colour (Tailwind only generates classes it can see written out). */
+export const TONE: Record<Tone, { text: string; textL: string; dot: string; bg: string; border: string; typing: string }> = {
+  cl: { text: "text-cl", textL: "text-cl-l", dot: "bg-cl", bg: "bg-[#3A2A14]", border: "border-[#5A3F1C]", typing: "" },
+  gpt: { text: "text-gpt", textL: "text-gpt-l", dot: "bg-gpt", bg: "bg-[#123630]", border: "border-[#1E4A42]", typing: "gpt" },
+  gk: { text: "text-gk", textL: "text-gk-l", dot: "bg-gk", bg: "bg-[#2A1E3D]", border: "border-[#4A3570]", typing: "gk" },
+  gm: { text: "text-gm", textL: "text-gm-l", dot: "bg-gm", bg: "bg-[#3A1724]", border: "border-[#6B2A40]", typing: "gm" },
+  lm: { text: "text-lm", textL: "text-lm-l", dot: "bg-lm", bg: "bg-[#1F2E12]", border: "border-[#3E5A1F]", typing: "lm" },
+  rs: { text: "text-rs", textL: "text-rs-l", dot: "bg-rs", bg: "bg-[#12283A]", border: "border-[#25506E]", typing: "rs" },
+};
+export const toneOf = (id: string) => TONE[seatOf(id)?.tone ?? "gk"];
 
 /** Clipboard write with a fallback for browsers/contexts where navigator.clipboard is unavailable. */
 export async function copyText(text: string): Promise<boolean> {
@@ -61,27 +92,30 @@ export function Resizer({ edge, width, setWidth, min, max, onReset, label }: {
   );
 }
 
-export const accent = {
+const FIXED = {
   human: { text: "text-human", bg: "bg-[#1B2B44]", dot: "bg-human", letter: "Y" },
-  chatgpt: { text: "text-gpt", bg: "bg-[#123630]", dot: "bg-gpt", letter: "I" },
-  claude: { text: "text-cl", bg: "bg-[#3A2A14]", dot: "bg-cl", letter: "C" },
   system: { text: "text-mute", bg: "bg-card", dot: "bg-mute", letter: "R" },
 } as const;
+/** Avatar colours and letter for any message author or task owner. */
+export function accentOf(who: string): { text: string; bg: string; dot: string; letter: string } {
+  if (who === "human" || who === "system") return FIXED[who];
+  const t = toneOf(who);
+  return { text: t.text, bg: t.bg, dot: t.dot, letter: (AGENT_LABEL[who] || who).trim().charAt(0).toUpperCase() || "?" };
+}
 
 export function Dot({ className = "" }: { className?: string }) {
   return <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${className}`} />;
 }
 
 export function Btn({ children, onClick, tone = "", disabled, title, className = "" }: {
-  children: React.ReactNode; onClick?: () => void; tone?: "" | "gpt" | "cl" | "human" | "ok"; disabled?: boolean; title?: string; className?: string;
+  children: React.ReactNode; onClick?: () => void; tone?: "" | Tone | "human" | "ok"; disabled?: boolean; title?: string; className?: string;
 }) {
-  const tones = {
+  const tones: Record<string, string> = {
     "": "text-[#B4BDC9] border-line2",
-    gpt: "text-gpt-l border-[#1E4A42]",
-    cl: "text-cl-l border-[#5A3F1C]",
     human: "text-human border-[#263C5E]",
     ok: "text-gpt-l border-[#1E4A42] bg-[#10251F]",
-  } as const;
+    ...Object.fromEntries(Object.entries(TONE).map(([k, t]) => [k, `${t.textL} ${t.border}`])),
+  };
   return (
     <button type="button" title={title} disabled={disabled} onClick={onClick}
       className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium hover:bg-[#1C2533] hover:text-ink disabled:opacity-40 ${tones[tone]} ${className}`}>

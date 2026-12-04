@@ -5,7 +5,7 @@ import { bad, type Ctx } from "@/lib/http";
 export async function GET(_: Request, { params }: Ctx) {
   const s = getState((await params).id);
   if (!s) return bad("not found", 404);
-  const who = (a: string) => (a === "human" ? HUMAN_NAME() : a === "system" ? "Room" : AGENT_NAME[a as "claude"]);
+  const who = (a: string) => (a === "human" ? HUMAN_NAME() : a === "system" ? "Room" : AGENT_NAME[a]);
   const md = [
     `# ${s.project.name}`, s.project.description || "", `Exported ${new Date().toISOString()}`,
     "## Canon", ...s.canon.map((c) => `### [P${c.priority}] ${c.title}${c.active ? "" : " (inactive)"}\n${c.body}${c.source ? `\n\nSource: ${c.source}` : ""}`),

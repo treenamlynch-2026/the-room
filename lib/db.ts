@@ -4,8 +4,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { AgentId, CanonEntry, Decision, Message, Project, ProjectFile, ProjectState, Task, TaskOwner, TaskStatus } from "./types";
 
-/** ROOM_DATA_DIR lets a second instance (tests, MOCK_AGENTS) run against a scratch database instead of ./data. */
-export const DATA_DIR = process.env.ROOM_DATA_DIR ? path.resolve(process.env.ROOM_DATA_DIR) : path.join(process.cwd(), "data");
+import { DATA_DIR } from "./db-path";
+import { allSeats, seatById } from "./settings";
+export { DATA_DIR };
 export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -60,6 +61,9 @@ addCol("files", "message_id", "TEXT");
 addCol("files", "note", "TEXT");
 addCol("messages", "approved_by", "TEXT");
 addCol("decisions", "archived", "INTEGER NOT NULL DEFAULT 0");
+// Per-project model choices for any number of AIs: {"claude": "...", "grok": "..."}. The old per-AI columns are still read.
+addCol("projects", "models_json", "TEXT");
+addCol("projects", "deep_models_json", "TEXT");
 // Every folder-tool call the AIs make (which AI, what tool, what args, what came back).
 db.exec(`CREATE TABLE IF NOT EXISTS tool_calls (
   id TEXT PRIMARY KEY, project_id TEXT, message_id TEXT, agent TEXT NOT NULL, tool TEXT NOT NULL,
@@ -80,17 +84,24 @@ if (freshProcess) {
 export const now = () => new Date().toISOString();
 export const newId = () => randomUUID();
 
-const defaultModel = (a: AgentId) =>
-  a === "chatgpt" ? process.env.OPENAI_MODEL || "gpt-6.1-sol" : process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-const defaultDeepModel = (a: AgentId) =>
-  a === "chatgpt" ? process.env.OPENAI_DEEP_MODEL || "gpt-6-astra" : process.env.ANTHROPIC_DEEP_MODEL || "claude-opus-5-5";
+const parseObj = (v: unknown): Record<string, string> => { try { const o = v ? JSON.parse(String(v)) : {}; return o && typeof o === "object" ? o : {}; } catch { return {}; } };
+/** Each AI's model for this project: the project's own choice, else the old per-AI column, else the AI's default. */
+function seatModels(r: any, deep: boolean): Record<AgentId, string> {
+  const own = parseObj(deep ? r.deep_models_json : r.models_json);
+  const legacy: Record<string, string | null> = deep
+    ? { chatgpt: r.model_chatgpt_deep, claude: r.model_claude_deep }
+    : { chatgpt: r.model_chatgpt, claude: r.model_claude };
+  const out: Record<AgentId, string> = {};
+  for (const s of allSeats()) out[s.id] = own[s.id] || legacy[s.id] || (deep ? s.deepModel : s.model);
+  return out;
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const toProject = (r: any): Project => ({
   id: r.id, name: r.name, description: r.description, status: r.status, defaultRouting: r.default_routing,
   conversationSummary: r.conversation_summary, summaryThroughId: r.summary_through_id,
-  models: { chatgpt: r.model_chatgpt || defaultModel("chatgpt"), claude: r.model_claude || defaultModel("claude") },
-  deepModels: { chatgpt: r.model_chatgpt_deep || defaultDeepModel("chatgpt"), claude: r.model_claude_deep || defaultDeepModel("claude") },
+  models: seatModels(r, false),
+  deepModels: seatModels(r, true),
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 export const toMessage = (r: any): Message => ({
@@ -131,6 +142,15 @@ const PROJECT_COLS: Record<string, string> = {
   modelChatgptDeep: "model_chatgpt_deep", modelClaudeDeep: "model_claude_deep",
 };
 export function updateProject(id: string, patch: Record<string, unknown>) {
+  // { model: { seat: "grok", value: "grok-4.7", deep?: true } } sets one AI's model for this project.
+  const mp = patch.model as { seat?: unknown; value?: unknown; deep?: unknown } | undefined;
+  if (mp && typeof mp.seat === "string" && seatById(mp.seat) && typeof mp.value === "string" && mp.value.trim()) {
+    const col = mp.deep ? "deep_models_json" : "models_json";
+    const row = db.prepare(`SELECT ${col} AS v FROM projects WHERE id = ?`).get(id) as { v: string | null } | undefined;
+    const cur = parseObj(row?.v);
+    cur[mp.seat] = mp.value.trim().slice(0, 120);
+    db.prepare(`UPDATE projects SET ${col} = ? WHERE id = ?`).run(JSON.stringify(cur), id);
+  }
   for (const [k, v] of Object.entries(patch)) {
     const col = PROJECT_COLS[k];
     if (col) db.prepare(`UPDATE projects SET ${col} = ? WHERE id = ?`).run(v as string | null, id);
@@ -159,7 +179,7 @@ export function listMessages(projectId: string): Message[] {
 }
 /** AI replies with recorded usage, all projects, created at or after `sinceIso` (null = all time). For the token tracker. */
 export function usageRows(sinceIso: string | null): { author: string; model: string | null; usage: Message["usage"]; projectId: string }[] {
-  const sql = "SELECT author, model, usage, project_id FROM messages WHERE usage IS NOT NULL AND author IN ('chatgpt','claude')" + (sinceIso ? " AND created_at >= ?" : "");
+  const sql = "SELECT author, model, usage, project_id FROM messages WHERE usage IS NOT NULL AND author NOT IN ('human','system')" + (sinceIso ? " AND created_at >= ?" : "");
   const rows = (sinceIso ? db.prepare(sql).all(sinceIso) : db.prepare(sql).all()) as { author: string; model: string | null; usage: string; project_id: string }[];
   return rows.map((r) => { let usage = null; try { usage = JSON.parse(r.usage); } catch {} return { author: r.author, model: r.model, usage, projectId: r.project_id }; });
 }

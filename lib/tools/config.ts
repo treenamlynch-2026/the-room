@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { AGENT_IDS, AGENT_NAME, HUMAN_NAME } from "../members";
+import { AGENT_NAME, HUMAN_NAME, agentIds } from "../members";
 import type { AgentId } from "../types";
 
 /**
@@ -66,7 +66,7 @@ export function saveConfig(c: { readFolders: unknown; workspace: unknown }): Roo
 
 /** Folder name inside the Room folder for each member. */
 export const memberFolder = (m: AgentId | "human") => (m === "human" ? HUMAN_NAME() : AGENT_NAME[m]).replace(/[\\/:*?"<>|]/g, "_");
-export const roomSubfolders = () => [SHARED, memberFolder("human"), ...AGENT_IDS.map(memberFolder)];
+export const roomSubfolders = () => [SHARED, memberFolder("human"), ...agentIds().map(memberFolder)];
 
 /** Make sure Shared, the owner's folder and one folder per AI exist (new AIs get theirs on the next call). */
 export function ensureRoomFolders(ws: string) {

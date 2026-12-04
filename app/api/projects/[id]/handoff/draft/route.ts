@@ -1,4 +1,5 @@
 import { complete } from "@/lib/agents/adapters";
+import { helperSeat } from "@/lib/settings";
 import { getState } from "@/lib/db";
 import { bad, json, type Ctx } from "@/lib/http";
 import { assembleHandoff, codeSections, handoffDir, HandoffError, HANDOFF_FILE_RE, readHandoff, sizeCheck } from "@/lib/handoff";
@@ -30,8 +31,8 @@ export async function POST(req: Request, { params }: Ctx) {
     return Response.json({ error: `Draft input is ${input.chars} characters; the cap is ${input.cap} (${input.over} over).`, code: "input_over_cap", input }, { status: 413 });
 
   try {
-    const aiMarkdown = (await complete("claude", {
-      model: s.project.models.claude,
+    const aiMarkdown = (await complete(helperSeat(), {
+      model: s.project.models[helperSeat()],
       system: draftSystem(!!shortenOf),
       turns: [{ role: "user", content: input.text }],
       signal: AbortSignal.timeout(120_000),

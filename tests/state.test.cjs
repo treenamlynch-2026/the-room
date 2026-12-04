@@ -12,12 +12,27 @@ process.env.ROOM_DATA_DIR = scratch;
 // Fixed display names so owner parsing is tested the way this install uses it.
 process.env.OPENAI_AGENT_NAME = 'Iris'; process.env.ANTHROPIC_AGENT_NAME = 'Claude'; process.env.HUMAN_NAME = 'Lysol';
 const sandboxGlobals = {process,Buffer,Response,Request,URL,AbortSignal,AbortController,console,setTimeout,clearTimeout,atob};
+/** Project .ts files that aren't stubbed are loaded once and shared (settings, providers, …). */
+const autoLoaded = new Map();
+function localTs(from, n) {
+  const rel = n.startsWith('@/') ? n.slice(2) : (n.startsWith('./') || n.startsWith('../')) ? path.join(path.dirname(from), n) : null;
+  if (!rel) return null;
+  for (const f of [rel + '.ts', path.join(rel, 'index.ts')]) if (fs.existsSync(path.join(root, f))) return f;
+  return null;
+}
 function load(file, stubs = {}) {
   const module = {exports:{}};
   const source = ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}
   }).outputText;
-  vm.runInNewContext(source,{module,exports:module.exports,require:n=> n in stubs ? stubs[n] : require(n),...sandboxGlobals},{filename:file});
+  const req = (n) => {
+    if (n in stubs) return stubs[n];
+    const f = localTs(file, n);
+    if (!f) return require(n);
+    if (!autoLoaded.has(f)) autoLoaded.set(f, load(f));
+    return autoLoaded.get(f);
+  };
+  vm.runInNewContext(source,{module,exports:module.exports,require:req,...sandboxGlobals},{filename:file});
   return module.exports;
 }
 const db = load('lib/db.ts');
@@ -290,7 +305,7 @@ test('spend totals: today counts new replies across projects, skips human messag
   db.insertMessage({projectId:p1.id,author:'human',content:'hi',status:'complete'});
   const t = usage.usageTotal('today');
   near(t.usd - before.usd, 2 + 1);
-  near(t.byAgent.claude - before.byAgent.claude, 2); near(t.byAgent.chatgpt - before.byAgent.chatgpt, 1);
+  near(t.byAgent.claude - (before.byAgent.claude ?? 0), 2); near(t.byAgent.chatgpt - (before.byAgent.chatgpt ?? 0), 1);
   assert.equal(t.replies - before.replies, 3); assert.equal(t.unpriced - before.unpriced, 1);
   assert.ok(usage.usageTotal('all').usd >= t.usd); assert.ok(usage.usageTotal('month').usd >= t.usd);
   const now = new Date(2026,10,22,13,30);
@@ -456,3 +471,67 @@ test('draft route: one AI call, writes nothing; save route uses DB decisions, re
   r = await call(draftRoute,p.id,{updateFile:'handoff-not-there.md'}); assert.equal(r.status,404);
 });
 after(()=>{ try { db.db.close(); } catch {} fs.rmSync(scratch,{recursive:true,force:true}); });
+
+// ---------- seats (Options › AIs) and limits (Options › Limits) ----------
+/** Compare values across the vm boundary (arrays/objects from the sandbox have other prototypes). */
+const same = (a, b, m) => assert.equal(JSON.stringify(a), JSON.stringify(b), m);
+const settings = autoLoaded.get('lib/settings.ts') || load('lib/settings.ts');
+test('seats: fresh install keeps Claude + ChatGPT on; Grok and Gemini are listed but off',()=>{
+  const s = settings.normalize({});
+  same(s.seats.filter(x=>x.enabled).map(x=>x.id),['claude','chatgpt']);
+  same(s.seats.filter(x=>!x.enabled).map(x=>x.id),['grok','gemini']);
+  assert.equal(s.seats.find(x=>x.id==='chatgpt').name,'Iris','display name from OPENAI_AGENT_NAME');
+});
+test('seats: swap Iris out, Grok + Gemini in, add a custom AI; bad input is refused',()=>{
+  const s = settings.normalize({seats:[{id:'claude',provider:'anthropic',model:'claude-sonnet-5-5'},{id:'grok',provider:'xai',model:'grok-4.7'},{id:'gemini',provider:'gemini',model:'gemini-4-argon'},{id:'chatgpt',provider:'openai',model:'gpt-6.1-sol',enabled:false},{id:'mistral-1',name:'Mia',provider:'xai',model:'grok-4.20'}]},true);
+  same(s.seats.filter(x=>x.enabled).map(x=>x.id),['claude','grok','gemini','mistral-1']);
+  assert.equal(s.seats.find(x=>x.id==='chatgpt').name,'Iris','switched-off AI keeps its name for old messages');
+  assert.throws(()=>settings.normalize({seats:[{id:'Bad Id',provider:'xai',model:'x'}]},true),/lowercase/);
+  assert.throws(()=>settings.normalize({seats:[{id:'zed',provider:'nope',model:'x'}]},true),/unknown provider/);
+  assert.throws(()=>settings.normalize({seats:[{id:'claude',provider:'anthropic',model:'m',enabled:false}]},true),/at least one/);
+  assert.throws(()=>settings.normalize({seats:[{id:'claude',name:'Max',provider:'anthropic',model:'m'},{id:'grok',name:'max',provider:'xai',model:'m'}]},true),/same name/);
+  assert.throws(()=>settings.normalize({seats:[{id:'human',provider:'xai',model:'m'}]},true));
+});
+test('settings save round-trip: seats switch on/off, room rules name every AI that is on',()=>{
+  settings.saveSettings({seats:[{id:'claude',provider:'anthropic',model:'claude-sonnet-5-5'},{id:'grok',provider:'xai',model:'grok-4.7'},{id:'gemini',provider:'gemini',model:'gemini-4-argon'},{id:'chatgpt',provider:'openai',model:'gpt-6.1-sol',enabled:false}]});
+  try {
+    const p = db.createProject('Seat scratch');
+    const sys = system(p.id);
+    assert.match(sys,/You are Claude, one of 3 AI collaborators/);
+    assert.match(sys,/Grok and Gemini/);
+    assert.doesNotMatch(sys,/Iris/,'a switched-off AI is not described as in the room');
+    assert.equal(db.getProject(p.id).models.grok,'grok-4.7');
+    db.updateProject(p.id,{model:{seat:'grok',value:'grok-4.20'}});
+    db.updateProject(p.id,{model:{seat:'gemini',value:'gemini-4-argon',deep:true}});
+    db.updateProject(p.id,{model:{seat:'nobody',value:'x'}});
+    const pr = db.getProject(p.id);
+    assert.equal(pr.models.grok,'grok-4.20'); assert.equal(pr.deepModels.gemini,'gemini-4-argon'); assert.equal(pr.models.nobody,undefined);
+    const r = reply(p.id,'[[TASK: Gemini | Check the numbers]]');
+    assert.match(r.out,/Check the numbers.*Gemini/);
+  } finally { settings.saveSettings({seats:settings.defaultSeats(),limits:settings.defaultLimits()}); }
+});
+test('limits: token and dollar limits, stricter wins; session budget blocks and caps output',()=>{
+  const lim = load('lib/limits.ts',{'./db':db,'./pricing':pricing,'./settings':settings});
+  const base = settings.getSettings();
+  const put = (limits) => settings.saveSettings({seats:base.seats,limits:{...settings.defaultLimits(),...limits}});
+  try {
+    put({});
+    same(lim.replyLimits('claude-sonnet-5-5',50_000,0),{maxInputTokens:undefined,maxOutputTokens:undefined});
+    put({perReply:{inTokens:100_000,outTokens:4000,inUsd:0.1,outUsd:null}}); // $0.10 at $2/M = 50K tokens < 100K
+    let r = lim.replyLimits('claude-sonnet-5-5',40_000,0);
+    assert.equal(r.maxInputTokens,50_000); assert.equal(r.maxOutputTokens,4000);
+    r = lim.replyLimits('claude-sonnet-5-5',60_000,0);
+    assert.match(r.block,/input limit of 50K/);
+    r = lim.replyLimits('mystery-model',60_000,0);
+    assert.equal(r.block,undefined,'no price: only the token limits apply'); assert.equal(r.maxInputTokens,100_000);
+    put({perReply:{inTokens:null,outTokens:null,inUsd:null,outUsd:0.05}}); // $0.05 at $6/M output (grok) ≈ 8333
+    assert.equal(lim.replyLimits('grok-4.7',1000,0).maxOutputTokens,8333);
+    put({session:{usd:1,startedAt:new Date(0).toISOString()}});
+    assert.match(lim.replyLimits('claude-sonnet-5-5',1000,1.2).block,/spent \$1\.20 of its \$1\.00/);
+    // $1 left, reading 100K on Sonnet = $0.20 → $0.80 left for writing at $10/M = 80K tokens; two AIs at once split it
+    assert.equal(lim.replyLimits('claude-sonnet-5-5',100_000,0).maxOutputTokens,80_000);
+    assert.equal(lim.replyLimits('claude-sonnet-5-5',100_000,0,2).maxOutputTokens,30_000);
+    assert.match(lim.replyLimits('claude-sonnet-5-5',600_000,0).block,/more than the \$1\.00 left/);
+    assert.ok(lim.estimateInputTokens({system:'x'.repeat(4000),turns:[{role:'user',content:[{type:'text',text:'y'.repeat(400)},{type:'image',mime:'image/png',data:''}]}]}) === 1000+100+1600);
+  } finally { settings.saveSettings({seats:base.seats,limits:settings.defaultLimits()}); }
+});

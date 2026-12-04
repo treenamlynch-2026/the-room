@@ -4,7 +4,7 @@ import { SECTIONS, stripFrontMatter } from "./handoff";
 import type { ProjectState } from "./types";
 
 /** Display name for a message author or task owner. */
-export const whoName = (a: string) => (a === "human" ? HUMAN_NAME() : a === "system" ? "Room" : AGENT_NAME[a as "claude"] || a);
+export const whoName = (a: string) => (a === "human" ? HUMAN_NAME() : a === "system" ? "Room" : AGENT_NAME[a] || a);
 
 const AI_HEADINGS = SECTIONS.filter((s) => s.by === "ai").map((s) => s.heading);
 

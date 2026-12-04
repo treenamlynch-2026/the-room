@@ -1,15 +1,16 @@
 "use client";
-import { isValidElement, memo, type ReactNode } from "react";
+import { isValidElement, memo, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AgentId, Message, ProjectFile } from "@/lib/types";
-import { AGENT_LABEL, Btn, CopyBtn, Icon, NAME, OTHER, accent, fmtTime } from "./ui";
+import { AGENT_LABEL, Btn, CopyBtn, Icon, NAME, accentOf, activeIds, isAI as isAIAuthor, seatOf, toneOf, fmtTime } from "./ui";
 
 export type MsgActions = {
   approve: (m: Message) => void;
   saveDecision: (m: Message) => void;
   addCanon: (m: Message) => void;
-  askOther: (m: Message, kind: "review" | "implement", deep?: boolean) => void;
+  /** Ask other AIs (`to`) to review or implement this message. */
+  askOther: (m: Message, kind: "review" | "implement", deep: boolean, to: AgentId[]) => void;
   sendBoth: (m: Message) => void;
   continueWith: (a: AgentId) => void;
   retry: (m: Message) => void;
@@ -65,13 +66,14 @@ function Attachments({ files }: { files?: ProjectFile[] }) {
 
 export function MessageView({ m, a, flash, savedDecision, files, anchor = true }: { m: Message; a: MsgActions; flash?: boolean; savedDecision?: boolean; files?: ProjectFile[]; anchor?: boolean }) {
   const domId = anchor ? `m-${m.id}` : undefined;
-  const ac = accent[m.author];
-  const isAI = m.author === "chatgpt" || m.author === "claude";
+  const ac = accentOf(m.author);
+  const isAI = isAIAuthor(m.author);
+  const [pick, setPick] = useState<string>("all");
   const live = m.status === "streaming" || m.status === "queued";
   const to = m.routing?.requestedAgents;
   const meta = isAI
     ? [fmtTime(m.createdAt), m.model, m.routing?.deep ? "deep" : null, m.routing?.mode, m.usage ? `${m.usage.inputTokens}→${m.usage.outputTokens} tok` : null]
-    : [fmtTime(m.createdAt), to?.length ? `to ${to.length > 1 ? "both" : AGENT_LABEL[to[0]]}` : null,
+    : [fmtTime(m.createdAt), to?.length ? `to ${to.length > 1 ? (to.length === 2 ? to.map((x) => AGENT_LABEL[x] ?? x).join(" & ") : `${to.length} AIs`) : AGENT_LABEL[to[0]] ?? to[0]}` : null,
        m.routing?.addressed?.length ? `addressed @${m.routing.addressed.map((x) => AGENT_LABEL[x]).join(" @")}` : null, m.routing?.deep ? "deep" : null];
 
   if (m.author === "system") {
@@ -89,7 +91,7 @@ export function MessageView({ m, a, flash, savedDecision, files, anchor = true }
       <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[13px] font-bold ${ac.bg} ${ac.text}`}>{ac.letter}</div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2.5">
-          <strong className={`text-sm ${ac.text}`}>{NAME[m.author]}</strong>
+          <strong className={`text-sm ${ac.text}`}>{NAME[m.author] ?? m.author}</strong>
           <span className="font-mono text-[11px] text-[#8893A2]">{meta.filter(Boolean).join(" · ")}</span>
         </div>
         {isAI && !live && m.status !== "error" && (
@@ -103,7 +105,7 @@ export function MessageView({ m, a, flash, savedDecision, files, anchor = true }
         <Attachments files={files} />
         {live && (
           <div className="mt-2 flex items-center gap-3">
-            <span className={`typing ${m.author === "chatgpt" ? "gpt" : ""}`} aria-label="Working"><span /><span /><span /></span>
+            <span className={`typing ${toneOf(m.author).typing}`} aria-label="Working"><span /><span /><span /></span>
             <span className="text-sm text-[#B4BDC9]">Working… {JOB[m.routing?.mode || "single"]}</span>
             <Btn onClick={() => a.stop(m)}>Stop</Btn>
           </div>
@@ -123,18 +125,34 @@ export function MessageView({ m, a, flash, savedDecision, files, anchor = true }
             <Btn tone={savedDecision ? "ok" : ""} onClick={() => a.saveDecision(m)}>{savedDecision ? "Saved ✓" : "Save as Decision"}</Btn>
             <Btn onClick={() => a.addCanon(m)}>Add to Canon</Btn>
             {isAI && (() => {
-              const self = m.author as AgentId, other = OTHER[self];
-              const t = other === "chatgpt" ? "gpt" : "cl";
+              const self = m.author as AgentId;
+              const on = activeIds();
+              const others = on.filter((x) => x !== self);
+              // One other AI: buttons name it. Several: a picker chooses one of them or all of them.
+              const to = others.length <= 1 || pick === "all" || !others.includes(pick) ? others : [pick];
+              const who = to.length === 1 ? AGENT_LABEL[to[0]] : "the others";
+              const t = to.length === 1 ? seatOf(to[0])?.tone ?? "" : "";
+              const selfOn = on.includes(self);
               return (
                 <>
                   <span className="mx-0.5 w-px self-stretch bg-line2" />
-                  <Btn tone={t} onClick={() => a.askOther(m, "review")}>Ask {AGENT_LABEL[other]} to review</Btn>
-                  <Btn tone={t} onClick={() => a.askOther(m, "review", true)} title={`Uses ${AGENT_LABEL[other]}’s Deep model`}>Deep review</Btn>
-                  <Btn tone={t} onClick={() => a.askOther(m, "implement")}>Ask {AGENT_LABEL[other]} to implement</Btn>
-                  <Btn onClick={() => a.sendBoth(m)}>Send to both</Btn>
-                  <Btn tone={self === "chatgpt" ? "gpt" : "cl"} onClick={() => a.continueWith(self)}>Continue with {AGENT_LABEL[self]}</Btn>
+                  {others.length > 1 && (
+                    <label className="inline-flex h-8 items-center gap-1 rounded-lg border border-line2 px-1.5 text-xs text-mute">Ask
+                      <select value={others.includes(pick) ? pick : "all"} onChange={(e) => setPick(e.target.value)} className="bg-transparent text-ink outline-none">
+                        <option value="all">all others</option>
+                        {others.map((o) => <option key={o} value={o}>{AGENT_LABEL[o]}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {others.length > 0 && <>
+                    <Btn tone={t} onClick={() => a.askOther(m, "review", false, to)}>Ask {who} to review</Btn>
+                    <Btn tone={t} onClick={() => a.askOther(m, "review", true, to)} title={`Uses ${to.length === 1 ? `${who}’s` : "each one’s"} Deep model`}>Deep review</Btn>
+                    <Btn tone={t} onClick={() => a.askOther(m, "implement", false, to)}>Ask {who} to implement</Btn>
+                  </>}
+                  {on.length > 1 && <Btn onClick={() => a.sendBoth(m)}>Send to {on.length === 2 ? "both" : "all"}</Btn>}
+                  {selfOn && <Btn tone={seatOf(self)?.tone ?? ""} onClick={() => a.continueWith(self)}>Continue with {AGENT_LABEL[self]}</Btn>}
                   <span className="mx-0.5 w-px self-stretch bg-line2" />
-                  <Btn onClick={() => a.retry(m)}>Retry</Btn>
+                  {selfOn && <Btn onClick={() => a.retry(m)}>Retry</Btn>}
                 </>
               );
             })()}

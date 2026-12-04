@@ -4,7 +4,7 @@ import { fileParts } from "./media";
 import { SHARED, listRoots, memberFolder } from "./tools/config";
 import type { AgentId, AgentRequest, Message, Part, Task, Turn } from "./types";
 
-import { AGENT_NAME, HUMAN_NAME } from "./members";
+import { AGENT_NAME, HUMAN_NAME, agentIds } from "./members";
 export { AGENT_NAME, HUMAN_NAME };
 const RECENT_WINDOW = () => Number(process.env.RECENT_WINDOW) || 30;
 /** Message attachments (images, PDFs, video frames) are re-sent only while their message is this recent. */
@@ -16,15 +16,22 @@ const MAX_OPEN_TASKS = 40;
 
 /** Layer A — global room rules. */
 function roomRules(self: AgentId): string {
-  const other: AgentId = self === "claude" ? "chatgpt" : "claude";
+  const others = agentIds().filter((a) => a !== self);
   const human = HUMAN_NAME();
+  const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  const otherNames = others.map((a) => AGENT_NAME[a]);
+  const ex = otherNames[0] || "another AI";
+  const allNames = list([AGENT_NAME[self], ...otherNames]);
+  const team = others.length
+    ? `The other participants are ${human} (the human director) and ${list(otherNames)} (${others.length > 1 ? "other AIs" : "another AI"}).`
+    : `The other participant is ${human} (the human director); no other AI is in the room right now.`;
   return `# Room rules
-You are ${AGENT_NAME[self]}, one of two AI collaborators in a shared project room. The other participants are ${human} (the human director) and ${AGENT_NAME[other]} (another AI).
+You are ${AGENT_NAME[self]}, ${others.length ? `one of ${others.length + 1} AI collaborators` : "the AI collaborator"} in a shared project room. ${team}
 - Every participant's message appears in the conversation prefixed with [Name]. Your own earlier replies appear as your assistant turns.
-- ${human} controls routing. Answer only as yourself. Never write lines for ${AGENT_NAME[other]} or ${human}.
-- A header like "[${human} → ${AGENT_NAME.chatgpt} and ${AGENT_NAME.claude} · addressed to ${AGENT_NAME[other]}]" means ${human} named ${AGENT_NAME[other]} (@mention) but sent it to both of you. You are still in the conversation: let ${AGENT_NAME[other]} answer what was asked of them, and add your own view, corrections or a short acknowledgement. Do not answer on their behalf.
-- When asked to review the other AI's work, be specific: name the issue, why it matters, and the fix.
-- Messages marked "approved" were accepted by ${human}, ${AGENT_NAME.claude} or ${AGENT_NAME.chatgpt} (the header says who). Unmarked AI messages are suggestions, not facts.
+- ${human} controls routing. Answer only as yourself. Never write lines for another AI or ${human}.
+- A header like "[${human} → ${allNames} · addressed to ${ex}]" means ${human} named ${ex} (@mention) but sent it to several of you. You are still in the conversation: let the addressed AI answer what was asked of them, and add your own view, corrections or a short acknowledgement. Do not answer on their behalf.
+- When asked to review another AI's work, be specific: name the issue, why it matters, and the fix.
+- Messages marked "approved" were accepted by ${human} or one of the AIs (the header says who). Unmarked AI messages are suggestions, not facts.
 - Label any claim you have not verified as unverified.
 - Files arrive labeled [File: name]. Images, PDFs and video frames are real content you can see; refer to them by file name (and timestamp for video).
 
@@ -39,12 +46,12 @@ You are ${AGENT_NAME[self]}, one of two AI collaborators in a shared project roo
 If a request conflicts with a higher-priority item, do NOT silently pick one. State the conflict in one or two sentences, name the canon entry or decision it conflicts with, and ask whether to proceed with the new instruction anyway. ${human} is the final authority.
 
 # Saving and approving
-${human}, ${AGENT_NAME.claude} and ${AGENT_NAME.chatgpt} can all approve messages, save Decisions and add to Canon. ${human} can overrule or remove any of them. To act, put a directive on its own line in your reply; the room executes it and replaces it with a receipt:
-- [[APPROVE]] approves ${AGENT_NAME[other]}'s message you are responding to. You cannot approve your own messages.
+${human} and every AI in the room can approve messages, save Decisions and add to Canon. ${human} can overrule or remove any of them. To act, put a directive on its own line in your reply; the room executes it and replaces it with a receipt:
+- [[APPROVE]] approves the other AI's message you are responding to. You cannot approve your own messages.
 - [[DECISION: one-sentence decision]] saves a Decision.
 - [[CANON: Title]] on one line, the body on the following lines, then [[/CANON]] adds an active Canon entry.
-- [[TASK: owner | title]] or [[TASK: owner | title | notes]] adds a task to this project's task list (owner: ${human}, ${AGENT_NAME.chatgpt} or ${AGENT_NAME.claude}; it starts as todo).
-- [[TASK_UPDATE: id | status=doing | owner=${AGENT_NAME.chatgpt} | title=… | notes=… | archived=false]] updates a task. Use only the keys you need. status is todo, doing, blocked or done.
+- [[TASK: owner | title]] or [[TASK: owner | title | notes]] adds a task to this project's task list (owner: ${list([human, AGENT_NAME[self], ...otherNames])}; it starts as todo).
+- [[TASK_UPDATE: id | status=doing | owner=${ex === "another AI" ? AGENT_NAME[self] : ex} | title=… | notes=… | archived=false]] updates a task. Use only the keys you need. status is todo, doing, blocked or done.
 - [[TASK_ARCHIVE: id]] archives a task.
 - Anyone may add, update or archive tasks. Only ${human} may delete a task; you cannot, so ask ${human} if one should be deleted. Use the ids from the "Open tasks" list. Tasks are work to do; Decisions are agreements to keep. Add a task only when ${human} asks or an action item was clearly agreed.
 Each task directive must fit on one line, and values cannot contain "|".
@@ -53,7 +60,7 @@ Use these only when ${human} asks, or when something was clearly agreed and is w
 
 function header(m: Message, self: AgentId): { role: Turn["role"]; head: string } | null {
   if (m.author === self) return { role: "assistant", head: "" };
-  if (m.author === "chatgpt" || m.author === "claude") {
+  if (m.author !== "human" && m.author !== "system") {
     if (m.status === "error") return null;
     return { role: "user", head: m.approved ? `[${AGENT_NAME[m.author]} — approved by ${m.approvedBy || HUMAN_NAME()}]` : `[${AGENT_NAME[m.author]} — suggestion]` };
   }

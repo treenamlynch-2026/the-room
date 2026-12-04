@@ -11,40 +11,46 @@ import { SpendBadge } from "./Usage";
 import { MoreMenu } from "./MoreMenu";
 import { ModelsDialog } from "./ModelsDialog";
 import { HandoffDialog } from "./HandoffDialog";
-import { AGENT_LABEL, Btn, Dot, Icon, IconBtn, NAME, OTHER, Resizer, excerpt, fmtTime } from "./ui";
+import { AGENT_LABEL, Btn, Dot, Icon, IconBtn, NAME, Resizer, activeIds, applySeats, excerpt, fmtTime, isAI, toneOf, type SeatInfo } from "./ui";
+import { OptionsDialog } from "./Options";
 
 const LEFT_W = 232, RIGHT_W = 330;
 
+/** "both" = every AI that is on (kept as "both" for saved projects); otherwise one AI's id. */
 type Route = "both" | AgentId;
-const ROUTES: { id: Route; label: string; dot: string }[] = [
-  { id: "both", label: "Ask both", dot: "bg-human" },
-  { id: "chatgpt", label: AGENT_LABEL.chatgpt, dot: "bg-gpt" },
-  { id: "claude", label: AGENT_LABEL.claude, dot: "bg-cl" },
-];
-const HINT: Record<Route, string> = {
-  both: "Both respond in parallel. Neither sees the other’s reply until the next turn.",
-  chatgpt: `Only ${AGENT_LABEL.chatgpt} responds. ${AGENT_LABEL.claude} sees it in history.`,
-  claude: `Only ${AGENT_LABEL.claude} responds. ${AGENT_LABEL.chatgpt} sees it in history.`,
+const listNames = (xs: AgentId[]) => { const n = xs.map((a) => AGENT_LABEL[a] ?? a); return n.length <= 1 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`; };
+const routes = (): { id: Route; label: string; dot: string }[] => {
+  const on = activeIds();
+  return [
+    ...(on.length > 1 ? [{ id: "both" as Route, label: on.length === 2 ? "Ask both" : "Ask all", dot: "bg-human" }] : []),
+    ...on.map((a) => ({ id: a, label: AGENT_LABEL[a], dot: toneOf(a).dot })),
+  ];
 };
-const agentsFor = (r: Route): AgentId[] => (r === "both" ? ["chatgpt", "claude"] : [r]);
+const hint = (r: Route) => {
+  const on = activeIds();
+  if (r === "both" || !on.includes(r)) return on.length > 1 ? `${on.length === 2 ? "Both" : "All"} respond in parallel. Nobody sees the others’ replies until the next turn.` : `Only ${listNames(on)} responds.`;
+  const rest = on.filter((a) => a !== r);
+  return `Only ${AGENT_LABEL[r]} responds.${rest.length ? ` ${listNames(rest)} ${rest.length > 1 ? "see" : "sees"} it in history.` : ""}`;
+};
+const agentsFor = (r: Route): AgentId[] => (r === "both" || !activeIds().includes(r) ? activeIds() : [r]);
 
 /**
  * @mentions say who a message is ADDRESSED to. They only ever ADD recipients, never remove one:
  * "@claude" mid-sentence used to switch routing to Claude-only (and leave the chip there), cutting the other AI out.
- * Exclusive routing is done only with the explicit chips / buttons. Aliases: @<display name> = @chatgpt / @gpt or @claude, @both.
+ * Exclusive routing is done only with the explicit chips / buttons. Aliases: @<display name> or @<id> per AI, @gpt for ChatGPT, @both / @all.
  */
 const esc = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const GPT_ALIASES = [...new Set(["chatgpt", "gpt", esc(AGENT_LABEL.chatgpt)].filter(Boolean))].join("|");
-const CLAUDE_ALIASES = [...new Set(["claude", esc(AGENT_LABEL.claude)].filter(Boolean))].join("|");
 function parseMentions(text: string): AgentId[] {
   const t = text.toLowerCase();
-  const out: AgentId[] = [];
-  const both = /(^|[^\w@])@both\b/.test(t);
-  if (both || new RegExp(`(^|[^\\w@])@(${GPT_ALIASES})\\b`).test(t)) out.push("chatgpt");
-  if (both || new RegExp(`(^|[^\\w@])@(${CLAUDE_ALIASES})\\b`).test(t)) out.push("claude");
-  return out;
+  const all = /(^|[^\w@])@(both|all|everyone)\b/.test(t);
+  return activeIds().filter((a) => {
+    if (all) return true;
+    const aliases = [...new Set([a, esc(AGENT_LABEL[a] || ""), ...(a === "chatgpt" ? ["gpt"] : [])].filter(Boolean))].join("|");
+    return new RegExp(`(^|[^\\w@])@(${aliases})\\b`).test(t);
+  });
 }
-const union = (a: AgentId[], b: AgentId[]): AgentId[] => (["chatgpt", "claude"] as AgentId[]).filter((x) => a.includes(x) || b.includes(x));
+const union = (a: AgentId[], b: AgentId[]): AgentId[] => activeIds().filter((x) => a.includes(x) || b.includes(x));
+const stickAll = (v: boolean): Record<AgentId, boolean> => Object.fromEntries(activeIds().map((a) => [a, v]));
 
 export default function Room() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -56,6 +62,13 @@ export default function Room() {
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  /** Bumped when the seat list (who is in the room) is loaded or changed in Options, so everything re-renders with it. */
+  const [, setSeatsVer] = useState(0);
+  const loadSeats = useCallback(async () => {
+    try { const d = await api<{ seats: SeatInfo[] }>("/api/settings/room"); applySeats(d.seats); setSeatsVer((v) => v + 1); } catch {}
+  }, []);
+  useEffect(() => { loadSeats(); }, [loadSeats]);
   const [needsFolders, setNeedsFolders] = useState(false);
   useEffect(() => { api<{ needsSetup: boolean }>("/api/settings/folders").then((d) => setNeedsFolders(d.needsSetup)).catch(() => {}); }, []);
   const [brainSheet, setBrainSheet] = useState(false);
@@ -100,8 +113,8 @@ export default function Room() {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [view, setView] = useState<"thread" | "split">("thread");
-  const paneRefs = useRef<Record<AgentId, HTMLDivElement | null>>({ chatgpt: null, claude: null });
-  const paneStick = useRef<Record<AgentId, boolean>>({ chatgpt: true, claude: true });
+  const paneRefs = useRef<Record<AgentId, HTMLDivElement | null>>({});
+  const paneStick = useRef<Record<AgentId, boolean>>({});
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [leftW, setLeftW] = useState(LEFT_W);
@@ -127,7 +140,7 @@ export default function Room() {
     } catch {}
   }, [leftW, rightW, leftCollapsed, brainCollapsed]);
   const changeView = (v: "thread" | "split") => {
-    setView(v); stick.current = true; paneStick.current = { chatgpt: true, claude: true };
+    setView(v); stick.current = true; paneStick.current = stickAll(true);
     try { localStorage.setItem("room.view", v); } catch {}
   };
 
@@ -184,7 +197,7 @@ export default function Room() {
     setState(null); setSaved(new Set()); stick.current = true;
     api<ProjectState>(`/api/projects/${pid}`).then((s) => {
       setState(s);
-      const lastAI = [...s.messages].reverse().find((m) => m.author === "chatgpt" || m.author === "claude");
+      const lastAI = [...s.messages].reverse().find((m) => isAI(m.author) && activeIds().includes(m.author));
       setRoute(s.project.defaultRouting === "last-agent" && lastAI ? (lastAI.author as AgentId) : "both");
     });
   }, [pid]);
@@ -201,9 +214,9 @@ export default function Room() {
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-    for (const a of ["chatgpt", "claude"] as AgentId[]) {
+    for (const a of activeIds()) {
       const p = paneRefs.current[a];
-      if (p && paneStick.current[a]) p.scrollTop = p.scrollHeight;
+      if (p && paneStick.current[a] !== false) p.scrollTop = p.scrollHeight;
     }
   }, [state?.messages, view]);
 
@@ -224,7 +237,7 @@ export default function Room() {
 
   /** Returns "unsent" when the request never reached the server, so the caller can put the message back. */
   const stream = useCallback(async (url: string, body: unknown): Promise<"unsent" | void> => {
-    setErr(""); stick.current = true; paneStick.current = { chatgpt: true, claude: true }; localStreams.current++;
+    setErr(""); stick.current = true; paneStick.current = stickAll(true); localStreams.current++;
     try { await streamPost(url, body, applyEvent); }
     catch (e) {
       // Server gone or connection cut: don't leave a dead error banner — reconnect, then reload what the server saved.
@@ -280,8 +293,8 @@ export default function Room() {
     let note: string, down = false;
     try {
       const r = await api<{ providers: Record<AgentId, { ok: boolean; error?: string }>; aborted: number }>("/api/reset", { body: { abort: true } });
-      const p = (a: AgentId) => `${AGENT_LABEL[a]}: ${r.providers[a].ok ? "connected" : `NOT connected (${r.providers[a].error})`}`;
-      note = `Hard reset done. ${p("chatgpt")} · ${p("claude")}${r.aborted ? ` · ${r.aborted} running reply(s) stopped` : ""}.`;
+      const p = ([a, x]: [AgentId, { ok: boolean; error?: string }]) => `${AGENT_LABEL[a] ?? a}: ${x.ok ? "connected" : `NOT connected (${x.error})`}`;
+      note = `Hard reset done. ${Object.entries(r.providers).map(p).join(" · ")}${r.aborted ? ` · ${r.aborted} running reply(s) stopped` : ""}.`;
     } catch (e) {
       down = isUnreachable(e);
       note = down ? "Hard reset: browser state cleared, but the Room server is unreachable (is it running? `npm run restart`). Reconnecting…"
@@ -331,20 +344,22 @@ export default function Room() {
       setEditCanonId(created?.id || null);
       setTab("canon"); setBrainCollapsed(false); setBrainSheet(true);
     },
-    askOther: (m, kind, isDeep) => {
-      const self = m.author as AgentId, other = OTHER[self];
-      const ref = `${AGENT_LABEL[self]}’s message (${fmtTime(m.createdAt)}) beginning “${excerpt(m.content, 70)}”`;
+    askOther: (m, kind, isDeep, to) => {
+      if (!to.length) return;
+      const self = m.author as AgentId;
+      const ref = `${AGENT_LABEL[self] ?? self}’s message (${fmtTime(m.createdAt)}) beginning “${excerpt(m.content, 70)}”`;
       const content = kind === "review"
-        ? `Asked ${AGENT_LABEL[other]} for a ${isDeep ? "deep review" : "review"} of ${ref}. Identify factual, continuity and quality issues and propose specific changes.`
-        : `Asked ${AGENT_LABEL[other]} to implement the suggestions in ${ref}. Produce the revised work.`;
-      // The review/implement request itself goes only to the other AI (explicit button). It must NOT also move the
+        ? `Asked ${listNames(to)} for a ${isDeep ? "deep review" : "review"} of ${ref}. Identify factual, continuity and quality issues and propose specific changes.`
+        : `Asked ${listNames(to)} to implement the suggestions in ${ref}. Produce the revised work.`;
+      // The review/implement request itself goes only to the chosen AIs (explicit button). It must NOT also move the
       // route chip: that used to silently send every later message to the reviewer only, cutting the author out.
-      send(content, [other], kind === "review" ? "review" : "handoff", "system", m.id, { deep: isDeep });
+      send(content, to, kind === "review" ? "review" : "handoff", "system", m.id, { deep: isDeep });
     },
     sendBoth: (m) => {
-      const ref = `${AGENT_LABEL[m.author as AgentId]}’s message (${fmtTime(m.createdAt)}) beginning “${excerpt(m.content, 70)}”`;
+      const ref = `${AGENT_LABEL[m.author as AgentId] ?? m.author}’s message (${fmtTime(m.createdAt)}) beginning “${excerpt(m.content, 70)}”`;
+      const on = activeIds();
       setRoute("both");
-      send(`Asked both to respond to ${ref}.`, ["chatgpt", "claude"], "parallel", "system", m.id);
+      send(`Asked ${on.length === 2 ? "both" : "everyone"} to respond to ${ref}.`, on, "parallel", "system", m.id);
     },
     continueWith: (a) => { setRoute(a); document.getElementById("composer")?.focus(); },
     retry: async (m) => {
@@ -354,7 +369,7 @@ export default function Room() {
       try { await api("/api/reset", { body: { abort: false, probe: false } }); }
       catch (e) { if (isUnreachable(e)) { reconnectRef.current(); return; } }
       const siblings = m.status === "error"
-        ? msgsRef.current.filter((x) => x.id !== m.id && x.status === "error" && x.replyToId && x.replyToId === m.replyToId && (x.author === "chatgpt" || x.author === "claude"))
+        ? msgsRef.current.filter((x) => x.id !== m.id && x.status === "error" && x.replyToId && x.replyToId === m.replyToId && isAI(x.author) && activeIds().includes(x.author))
         : [];
       await Promise.all([m, ...siblings].map((x) => stream(`/api/messages/${x.id}/retry`, {})));
     },
@@ -392,7 +407,7 @@ export default function Room() {
   }, [q, pid]);
 
   const jump = (id: string) => {
-    setSearchOpen(false); stick.current = false; paneStick.current = { chatgpt: false, claude: false };
+    setSearchOpen(false); stick.current = false; paneStick.current = stickAll(false);
     document.getElementById(`m-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     setFlash(id); setTimeout(() => setFlash(null), 2000);
   };
@@ -410,7 +425,7 @@ export default function Room() {
     let i = ms.length - 1;
     while (i >= 0 && ms[i].author !== "human") i--;
     return ms.slice(Math.max(i, 0)).filter((m) => m.author !== "system" && m.content.trim())
-      .map((m) => `${m.author === "human" ? process.env.NEXT_PUBLIC_HUMAN_NAME || "Human" : NAME[m.author]}: ${m.content.trim()}`).join("\n\n");
+      .map((m) => `${m.author === "human" ? process.env.NEXT_PUBLIC_HUMAN_NAME || "Human" : NAME[m.author] ?? m.author}: ${m.content.trim()}`).join("\n\n");
   };
 
   const live = (a: AgentId) => state?.messages.find((m) => m.author === a && (m.status === "streaming" || m.status === "queued"));
@@ -418,7 +433,7 @@ export default function Room() {
   const taskPanel = (
     <nav aria-label="Tasks" className="flex h-full flex-col gap-1 px-3 py-5">
       <div className="flex items-center gap-2.5 px-3 pb-5">
-        <span className="flex gap-[3px]"><Dot className="bg-[#5B9BF0]" /><Dot className="bg-gpt" /><Dot className="bg-cl" /></span>
+        <span className="flex gap-[3px]"><Dot className="bg-[#5B9BF0]" />{activeIds().map((a) => <Dot key={a} className={toneOf(a).dot} />)}</span>
         <span className="flex-1 text-[15px] font-bold tracking-wide">The Room</span>
         <IconBtn label="Collapse tasks" onClick={() => setLeftCollapsed(true)} className="hidden lg:flex">{Icon.left}</IconBtn>
         <IconBtn label="Close tasks" onClick={() => setDrawer(false)} className="lg:hidden">{Icon.close}</IconBtn>
@@ -501,9 +516,9 @@ export default function Room() {
             </h1>
             {projectMenu}
             <div className="flex flex-wrap gap-x-3 text-xs text-mute">
-              {(["chatgpt", "claude"] as AgentId[]).map((a) => (
-                <span key={a} className={live(a) ? (a === "claude" ? "text-cl-l" : "text-gpt-l") : ""}>
-                  <Dot className={a === "chatgpt" ? "bg-gpt" : "bg-cl"} /> {AGENT_LABEL[a]} · {live(a) ? "working" : "ready"}
+              {activeIds().map((a) => (
+                <span key={a} className={live(a) ? toneOf(a).textL : ""}>
+                  <Dot className={toneOf(a).dot} /> {AGENT_LABEL[a]} · {live(a) ? "working" : "ready"}
                 </span>
               ))}
             </div>
@@ -518,6 +533,10 @@ export default function Room() {
               </button>
             ))}
           </div>
+          <button onClick={() => setOptionsOpen(true)} title="Options: which AIs are in the room, and spending limits"
+            className="inline-flex h-10 items-center rounded-lg border border-line2 px-3 text-xs font-medium text-[#B4BDC9] hover:bg-[#1C2533]">
+            Options
+          </button>
           <button onClick={() => setFoldersOpen(true)} title="Choose the folders the AIs can read, and the Room folder they can write in"
             className={`inline-flex h-10 items-center rounded-lg border px-3 text-xs font-medium hover:bg-[#1C2533] ${needsFolders ? "border-[#6B2A2A] text-[#F2B8B8]" : "border-line2 text-[#B4BDC9]"}`}>
             Folders{needsFolders ? " ●" : ""}
@@ -534,6 +553,7 @@ export default function Room() {
           </div>
         )}
         {foldersOpen && <FoldersDialog onClose={() => setFoldersOpen(false)} onSaved={(d) => setNeedsFolders(d.needsSetup)} />}
+        {optionsOpen && <OptionsDialog onClose={() => setOptionsOpen(false)} onSaved={loadSeats} />}
         {modelsOpen && <ModelsDialog project={state?.project ?? null} onClose={() => setModelsOpen(false)} />}
         {handoffOpen && pid && state && <HandoffDialog key={pid} pid={pid} projectName={state.project.name} onClose={() => setHandoffOpen(false)} />}
 
@@ -561,16 +581,18 @@ export default function Room() {
         )}
 
         {view === "split" ? (
-          <section aria-label="Conversation, split by agent" className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1">
-            {(["chatgpt", "claude"] as AgentId[]).map((ag, idx) => {
+          <section aria-label="Conversation, split by agent" className="split-grid grid min-h-0 flex-1"
+            style={{ "--cols": activeIds().length } as React.CSSProperties}>
+            {activeIds().map((ag, idx, on) => {
               const msgs = (state?.messages || []).filter((m) =>
                 m.author === ag || ((m.author === "human" || m.author === "system") && (m.routing?.requestedAgents?.includes(ag) ?? true)));
-              const sentToOther = (m: Message) => !!m.routing?.requestedAgents?.includes("chatgpt") || !m.routing;
+              // A human/Room message shows in every pane it was sent to; only the first of those panes holds its jump anchor.
+              const firstPane = (m: Message) => on.find((a) => !m.routing || m.routing.requestedAgents?.includes(a));
               return (
-                <div key={ag} className={`flex min-h-0 flex-col ${idx === 0 ? "border-b border-line md:border-b-0 md:border-r" : ""}`}>
+                <div key={ag} className={`flex min-h-0 flex-col ${idx < on.length - 1 ? "border-b border-line md:border-b-0 md:border-r" : ""}`}>
                   <div className="flex items-center gap-2 border-b border-line bg-shell px-4 py-2 text-sm font-semibold">
-                    <Dot className={ag === "chatgpt" ? "bg-gpt" : "bg-cl"} />
-                    <span className={ag === "chatgpt" ? "text-gpt-l" : "text-cl-l"}>{AGENT_LABEL[ag]}</span>
+                    <Dot className={toneOf(ag).dot} />
+                    <span className={toneOf(ag).textL}>{AGENT_LABEL[ag]}</span>
                     <span className="text-xs font-normal text-mute">· {live(ag) ? "working" : "ready"}</span>
                   </div>
                   <div ref={(el) => { paneRefs.current[ag] = el; }} className="min-h-0 flex-1 overflow-y-auto px-4 py-6"
@@ -579,7 +601,7 @@ export default function Room() {
                       {msgs.length === 0 && <p className="text-sm text-mute">No messages for {AGENT_LABEL[ag]} yet.</p>}
                       {msgs.map((m) => (
                         <MessageView key={m.id} m={m} a={actions} flash={flash === m.id} savedDecision={saved.has(m.id)} files={filesByMessage.get(m.id)}
-                          anchor={ag === "chatgpt" || m.author === "claude" || !sentToOther(m)} />
+                          anchor={m.author === ag || firstPane(m) === ag} />
                       ))}
                     </div>
                   </div>
@@ -593,7 +615,7 @@ export default function Room() {
           <div className="mx-auto flex max-w-[760px] flex-col gap-7">
             {state && state.messages.length === 0 && (
               <div className="rounded-xl border border-line p-6 text-sm text-mute">
-                Start the room. Pick who answers with the chips below. Type <span className="text-human">@{AGENT_LABEL.chatgpt}</span> or <span className="text-human">@{AGENT_LABEL.claude}</span> to address someone; mentioning one never drops the other.
+                Start the room. Pick who answers with the chips below. Type {activeIds().map((a, i, on) => <span key={a}>{i ? (i === on.length - 1 ? " or " : ", ") : ""}<span className="text-human">@{AGENT_LABEL[a]}</span></span>)} to address someone; mentioning one never drops the others.
               </div>
             )}
             {state?.messages.map((m) => <MessageView key={m.id} m={m} a={actions} flash={flash === m.id} savedDecision={saved.has(m.id)} files={filesByMessage.get(m.id)} />)}
@@ -629,7 +651,7 @@ export default function Room() {
             {err && <div className="rounded-lg border border-[#6B2A2A] bg-[#241414] px-3 py-2 text-sm text-[#F2B8B8]">{err}</div>}
             <div className="flex flex-wrap items-center gap-2">
               <div role="group" aria-label="Route to" className="flex flex-wrap gap-1.5">
-                {ROUTES.map((r) => (
+                {routes().map((r) => (
                   <button key={r.id} aria-pressed={route === r.id} onClick={() => setRoute(r.id)}
                     className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] font-medium ${route === r.id ? "border-[#5B9BF0] bg-[#1F2A3A] text-ink" : "border-line2 text-[#B4BDC9]"}`}>
                     <Dot className={r.dot} />{r.label}
@@ -642,10 +664,10 @@ export default function Room() {
               </button>
               <span className="text-xs text-mute">{(() => {
                 const addressed = parseMentions(text), to = union(agentsFor(route), addressed);
-                const names = (xs: AgentId[]) => xs.map((a) => AGENT_LABEL[a]).join(" and ");
+                if (!to.length) return "No AI is on. Turn one on in Options.";
                 if (deep) return `Deep models for this message: ${to.map((a) => state?.project.deepModels[a]).join(" + ")}`;
-                if (addressed.length) return `Addressed to ${names(addressed)}. ${to.length > 1 ? `${AGENT_LABEL.chatgpt} and ${AGENT_LABEL.claude} both receive it and both reply.` : `Only ${names(to)} replies (chip).`}`;
-                return HINT[route];
+                if (addressed.length) return `Addressed to ${listNames(addressed)}. ${to.length > 1 ? `${listNames(to)} all receive it and reply.` : `Only ${listNames(to)} replies (chip).`}`;
+                return hint(route);
               })()}</span>
             </div>
             <div className="rounded-2xl border border-line2 bg-panel p-3">

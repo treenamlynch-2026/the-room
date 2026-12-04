@@ -2,18 +2,20 @@
 
 Built by **Treena Lynch** · [unconvinced.ai](https://unconvinced.ai)
 
-A local, self-hosted chat room where one human directs two AI collaborators at once: one Claude model (Anthropic) and one GPT model (OpenAI). You name them yourself in `.env.local` (defaults: "Claude" and "GPT"). Both work in one shared project conversation with a shared Project Brain (Canon, Files, Decisions, Agents).
+A local, self-hosted chat room where one human directs several AI collaborators at once. Out of the box it knows Claude (Anthropic), ChatGPT (OpenAI), Grok (xAI) and Gemini (Google); switch any of them in or out, rename them, or add another OpenAI-compatible AI in **Options**, with no code. They all work in one shared project conversation with a shared Project Brain (Canon, Files, Decisions, Agents), under spending limits you set.
 
-> Independent open-source project. Not affiliated with or endorsed by Anthropic or OpenAI. You bring your own API keys and pay your own usage.
+> Independent open-source project. Not affiliated with or endorsed by Anthropic, OpenAI, xAI or Google. You bring your own API keys and pay your own usage.
 
 ## What it does
 
-- **Route each message** to either AI or both (chips, or `@claude`, `@gpt` / `@chatgpt`, `@<the name you gave it>`, `@both`). Parallel replies never see each other until the next turn.
-- **Cross-review:** one click asks the other AI to review or implement a reply, optionally on its deeper model.
+- **Pick who is in the room** (Options › AIs in the room): switch AIs on and off, rename them, pick their company, models and colour, or add a new one. Old messages from an AI you switched off keep its name.
+- **Spending limits** (Options › Limits): cap what each reply may read (input) and write (output) in tokens and/or dollars, and cap the total spend of a Room session. Every limit shows its equivalent the other way round (tokens ↔ dollars) for each AI's model. Over a limit, the message isn't sent and the Room says why in plain words.
+- **Route each message** to one AI or all of them (chips, or `@<name>`, `@<id>`, `@gpt` for ChatGPT, `@both` / `@all`). Parallel replies never see each other until the next turn.
+- **Cross-review:** one click asks another AI (or all the others) to review or implement a reply, optionally on its deeper model.
 - **Project Brain:** Canon (rules sent on every call), Decisions, pinned files, per-project model choice. An authority order tells both AIs what wins in a conflict.
-- **Shared approvals:** the human and both AIs can approve messages, save Decisions and add Canon with plain-text directives (`[[APPROVE]]`, `[[DECISION: …]]`, `[[CANON: Title]] … [[/CANON]]`). Tags inside fenced, indented or inline Markdown code are removed before parsing. The human can remove anything.
+- **Shared approvals:** the human and every AI can approve messages, save Decisions and add Canon with plain-text directives (`[[APPROVE]]`, `[[DECISION: …]]`, `[[CANON: Title]] … [[/CANON]]`). Tags inside fenced, indented or inline Markdown code are removed before parsing. The human can remove anything.
 - **Files:** paste, drop or attach text, images, PDFs and video (frames + transcript).
-- **Tasks:** a task list in the left rail. You and both AIs can add and update tasks (`[[TASK: ...]]`, `[[TASK_UPDATE: ...]]`, `[[TASK_ARCHIVE: ...]]`); nothing is ever deleted, only archived. Open tasks ride along in the AIs' context.
+- **Tasks:** a task list in the left rail. You and the AIs can add and update tasks (`[[TASK: ...]]`, `[[TASK_UPDATE: ...]]`, `[[TASK_ARCHIVE: ...]]`); nothing is ever deleted, only archived. Open tasks ride along in the AIs' context.
 - **Projects and Decisions:** switch projects from the header; archive old Decisions so they leave the list and the AIs' context (restorable).
 - **Token tracker:** chat-size and cost gauges per AI, plus a spend badge in the header.
 - **Compare models:** a pop-up listing each model's best use, speed, memory size, list price and typical reply cost (header More menu).
@@ -21,7 +23,7 @@ A local, self-hosted chat room where one human directs two AI collaborators at o
 - **Copy code** button on every code block.
 - **Thread or Split view**, resizable/collapsible side panels, search, Markdown export, "Copy latest" for moving a round into another chat.
 
-Names are display-only and live in your `.env.local` (`HUMAN_NAME`, `OPENAI_AGENT_NAME`, `ANTHROPIC_AGENT_NAME`); run `npm run restart` (or rebuild) after changing them. Internally the agents' ids are `chatgpt` and `claude`.
+AI names, models and who is in the room are set in **Options** and saved in `data/room.settings.json` (kept out of git). Your own name is `HUMAN_NAME` in `.env.local`. Internally each AI has a fixed id (`claude`, `chatgpt`, `grok`, `gemini`, or the one made from the name you gave a new AI); it is stored on every message, so it never changes.
 
 ## Run it
 
@@ -29,7 +31,7 @@ Requires Node 22.13+ (it uses Node's built-in SQLite, so there is no native data
 
 ```bash
 npm install
-cp .env.example .env.local     # then put your two API keys in .env.local
+cp .env.example .env.local     # then put an API key for each AI you want in .env.local
 npm run dev                    # http://127.0.0.1:3000
 ```
 
@@ -41,7 +43,37 @@ All settings are documented in `.env.example`.
 
 ## Models: everyday vs Deep
 
-Every turn uses the cheaper everyday models (`gpt-6.1-sol`, `claude-sonnet-5-5`). The **Deep** chip next to the routing chips switches one message to the deep models (`gpt-6-astra`, `claude-opus-5-5`); the **Deep review** button on any AI message asks the other AI for a review on its deep model. Both pairs are changeable per project in Agents.
+Every turn uses each AI's everyday model. The **Deep** chip next to the routing chips switches one message to the deep models; the **Deep review** button on any AI message asks another AI for a review on its deep model. Defaults are set per AI in Options and can be changed per project in Agents.
+
+## Swap an AI in or out
+
+Most swaps are a few clicks:
+
+1. **Get a key** from the AI's company and add one line to `.env.local`:
+   `ANTHROPIC_API_KEY=…` (Claude) · `OPENAI_API_KEY=…` (ChatGPT) · `XAI_API_KEY=…` (Grok) · `GEMINI_API_KEY=…` (Gemini).
+   No restart needed: the Room re-reads `.env.local`.
+2. **Options › AIs in the room:** switch the new AI on and the old one off. Check its name, models and colour. Save.
+3. **Check it:** header **⋯ › Hard reset** shows "connected" for each AI that is on. Send a short message to it.
+
+**A different AI from a company that's already listed** (say, a second Grok with a cheaper model): Options › **+ Add an AI**, pick the company, type a name and model.
+
+**A brand-new company:**
+- If its API speaks the OpenAI "Chat Completions" format (most do: Mistral, DeepSeek, OpenRouter, Groq, local servers…), add one entry to `lib/providers.ts` (id, label, `kind: "openai-chat"`, `baseURL`, key name) and its models' prices to `lib/pricing.ts`. Rebuild (`npm run restart`). It then shows up in Options like the others.
+- Anything else needs a small adapter in `lib/agents/adapters.ts` (see the Anthropic and OpenAI ones there).
+
+Old messages always keep the name of the AI that wrote them, even after it is switched off. Video transcription still uses `OPENAI_API_KEY` when it is set.
+
+## Spending limits
+
+Options › **Limits**. Empty means no limit.
+
+| Limit | What it caps | When it's hit |
+|---|---|---|
+| Max input tokens / cost (each reply) | How much one reply may read: the chat, Canon, files and tool results | The message isn't sent; the Room says by how much it's over |
+| Max output tokens / cost (each reply) | How much one reply may write (including thinking) | The AI stops at the limit |
+| Session limit ($) | Total spend of all AIs, all projects, since the session started | Messages aren't sent until you **Start a new session** or raise it |
+
+Dollar limits are turned into tokens at each AI's model price, and the stricter of the token and dollar limits wins. Each field shows the equivalent the other way round for every AI that is on. When several AIs answer at once they split what is left of the session budget. Prices come from `lib/pricing.ts` (list prices); your provider's bill is the real number.
 
 ## Files the models can see
 
@@ -97,7 +129,9 @@ Adding another AI (Gemini, a local model…): see [CONTRIBUTING.md](CONTRIBUTING
 
 - Video URLs (YouTube etc.) are not fetched; upload the file. Frames are evenly spaced, not scene-detected.
 - Video transcription needs `OPENAI_API_KEY`; without it, frames are still sent.
-- Token counts are shown; dollar cost is not (prices change, so no hard-coded rates).
+- Dollar costs and limits use the list prices in `lib/pricing.ts`; models not listed there get token limits only.
+- Grok and Gemini can't open attached PDFs through their OpenAI-compatible APIs; they're told the PDF is there and can ask for the text.
+- The input limit is checked against an estimate (about 4 characters per token) before sending.
 - Summaries are manual (Agents tab → "Summarize older messages").
 - `APP_PASSWORD` is basic protection for a home network. Put real auth and HTTPS in front before exposing it to the internet.
 

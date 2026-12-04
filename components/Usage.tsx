@@ -81,7 +81,7 @@ export function SpendBadge({ refreshKey }: { refreshKey: string }) {
   }, [range, refreshKey]);
   const cycle = () => { const r = NEXT[range]; setRange(r); setT(null); try { localStorage.setItem("room.spendRange", r); } catch {} };
   const title = t
-    ? `Estimated API spend, all projects, ${RANGE_LABEL[range].toLowerCase()}, at list prices.\n${AGENT_LABEL.claude}: ${fmtUsd(t.byAgent.claude)} · ${AGENT_LABEL.chatgpt}: ${fmtUsd(t.byAgent.chatgpt)} · ${t.replies} replies` +
+    ? `Estimated API spend, all projects, ${RANGE_LABEL[range].toLowerCase()}, at list prices.\n${Object.entries(t.byAgent).map(([a, v]) => `${AGENT_LABEL[a] ?? a}: ${fmtUsd(v)}`).join(" · ")}${Object.keys(t.byAgent).length ? " · " : ""}${t.replies} replies` +
       (t.estimated ? `\n${t.estimated} older replies priced as uncached (slight over-count).` : "") +
       (t.unpriced ? `\n${t.unpriced} replies use a model with no price on file.` : "") +
       "\nYour provider bills are the real numbers. Click to switch range."

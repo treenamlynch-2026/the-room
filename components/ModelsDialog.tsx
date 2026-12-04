@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { AgentId, Project } from "@/lib/types";
 import { PRICES, TYPICAL, fmtTokens, fmtUsd, priceFor, typicalCost } from "@/lib/pricing";
 import { api } from "./api";
-import { AGENT_LABEL, Btn } from "./ui";
+import { AGENT_LABEL, Btn, SEATS, TONE, activeIds } from "./ui";
 
 /** Pop-up guide: what each model costs, how fast it is, and what it's best for. Reads the same price list as the gauges. */
 export function ModelsDialog({ project, onClose }: { project: Project | null; onClose: () => void }) {
@@ -20,13 +20,15 @@ export function ModelsDialog({ project, onClose }: { project: Project | null; on
   const uses = (id: string) => {
     if (!project) return [];
     const tags: string[] = [];
-    for (const a of ["claude", "chatgpt"] as AgentId[]) {
+    for (const a of activeIds()) {
       if (priceFor(project.models[a]) === PRICES[id]) tags.push(`${AGENT_LABEL[a]} everyday`);
       if (priceFor(project.deepModels[a]) === PRICES[id]) tags.push(`${AGENT_LABEL[a]} deep`);
     }
     return tags;
   };
-  const unpriced = available ? Array.from(new Set([...available.claude, ...available.chatgpt])).filter((m) => !priceFor(m)) : [];
+  const unpriced = available ? Array.from(new Set(Object.values(available).flat())).filter((m) => !priceFor(m)) : [];
+  /** Colour dot per provider: the colour of the first AI that uses it. */
+  const provDot = (prov: string) => TONE[SEATS.all.find((s) => s.provider === prov)?.tone ?? "gk"].dot;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -45,7 +47,7 @@ export function ModelsDialog({ project, onClose }: { project: Project | null; on
             return (
               <div key={id} className="rounded-xl border border-[#222C3A] bg-card p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`inline-block h-2 w-2 rounded-full ${p.provider === "anthropic" ? "bg-cl" : "bg-gpt"}`} />
+                  <span className={`inline-block h-2 w-2 rounded-full ${provDot(p.provider)}`} />
                   <strong>{p.label}</strong>
                   <span className="font-mono text-[11px] text-mute">{id}</span>
                   {tags.map((x) => <span key={x} className="rounded-md bg-[#1F2A3A] px-1.5 py-0.5 text-[11px] text-[#B7D3FA]">in use: {x}</span>)}
@@ -66,7 +68,7 @@ export function ModelsDialog({ project, onClose }: { project: Project | null; on
           <p>Writing costs 5× more than reading, so long answers cost more than long chats. Parts it re-reads from cache cost 1/10th to 1/20th.</p>
           {PRICES["gpt-6.1-sol"].longContextOver && <p>GPT models charge 2× to read and 1.5× to write when one reply reads over {fmtTokens(PRICES["gpt-6.1-sol"].longContextOver)} tokens.</p>}
           {unpriced.length > 0 && <p>Also offered by your keys, no price on file: {unpriced.slice(0, 12).join(", ")}{unpriced.length > 12 ? `, +${unpriced.length - 12} more` : ""}.</p>}
-          <p>List prices checked 2026-11-22 on platform.claude.com and developers.openai.com. Your provider bill is the real number.</p>
+          <p>List prices checked 2026-11-22 (Claude, GPT) and 2026-12-04 (Grok, Gemini) on the providers’ own pages. Your provider bill is the real number.</p>
         </div>
       </div>
     </div>

@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
-import { TASK_OWNERS, TASK_STATUSES, type ProjectState, type Task, type TaskOwner, type TaskStatus } from "@/lib/types";
+import { TASK_STATUSES, type ProjectState, type Task, type TaskOwner, type TaskStatus } from "@/lib/types";
 import { api } from "./api";
-import { Btn, Dot, OWNER_LABEL, accent } from "./ui";
+import { Btn, Dot, OWNER_LABEL, accentOf, activeIds } from "./ui";
 
 const input = "w-full rounded-lg border border-line2 bg-panel px-2.5 py-2 text-sm text-ink outline-none focus:border-human";
 const label = "font-mono text-[11px] uppercase tracking-wider text-[#8893A2]";
@@ -15,8 +15,8 @@ export const openTaskCount = (tasks: Task[]) => tasks.filter(isOpen).length;
 
 function OwnerChip({ owner }: { owner: TaskOwner }) {
   return (
-    <span className={`inline-flex max-w-full items-center gap-1 rounded-md bg-[#1F2A3A] px-1.5 py-0.5 text-[11px] font-medium ${accent[owner].text}`}>
-      <Dot className={accent[owner].dot} /><span className="truncate">{OWNER_LABEL[owner]}</span>
+    <span className={`inline-flex max-w-full items-center gap-1 rounded-md bg-[#1F2A3A] px-1.5 py-0.5 text-[11px] font-medium ${accentOf(owner).text}`}>
+      <Dot className={accentOf(owner).dot} /><span className="truncate">{OWNER_LABEL[owner] ?? owner}</span>
     </span>
   );
 }
@@ -24,10 +24,10 @@ function OwnerChip({ owner }: { owner: TaskOwner }) {
 function OwnerPicker({ value, onChange }: { value: TaskOwner; onChange: (o: TaskOwner) => void }) {
   return (
     <div role="radiogroup" aria-label="Owner" className="flex flex-wrap gap-1">
-      {TASK_OWNERS.map((o) => (
+      {Array.from(new Set(["human", ...activeIds(), value])).map((o) => (
         <button key={o} type="button" role="radio" aria-checked={value === o} onClick={() => onChange(o)}
           className={`inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium ${value === o ? "border-[#5B9BF0] bg-[#1F2A3A] text-ink" : "border-line2 text-[#B4BDC9] hover:bg-[#1C2533]"}`}>
-          <Dot className={accent[o].dot} /><span className="truncate">{OWNER_LABEL[o]}</span>
+          <Dot className={accentOf(o).dot} /><span className="truncate">{OWNER_LABEL[o] ?? o}</span>
         </button>
       ))}
     </div>

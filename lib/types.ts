@@ -1,4 +1,5 @@
-export type AgentId = "chatgpt" | "claude";
+/** An AI seat id (see lib/settings.ts), e.g. "claude", "grok". */
+export type AgentId = string;
 export type Author = "human" | AgentId | "system";
 export type RoutingMode = "single" | "parallel" | "review" | "handoff";
 export type MessageStatus = "queued" | "streaming" | "complete" | "error" | "stopped";
@@ -60,7 +61,8 @@ export type Decision = {
 /** Task owners use the same ids as message authors. */
 export type TaskOwner = "human" | AgentId;
 export type TaskStatus = "todo" | "doing" | "blocked" | "done";
-export const TASK_OWNERS: readonly TaskOwner[] = ["human", "chatgpt", "claude"];
+/** Valid task owners: "human" plus any seat id (checked against the seat list where tasks are saved). */
+export const TASK_OWNER_RE = /^[a-z][a-z0-9-]{1,23}$/;
 export const TASK_STATUSES: readonly TaskStatus[] = ["todo", "doing", "blocked", "done"];
 
 export type Task = {
@@ -141,6 +143,9 @@ export type AgentRequest = {
   signal: AbortSignal;
   /** Set when folder tools may run for this reply (used for the tool-call log). */
   toolCtx?: ToolCtx;
+  /** Per-reply limits from Options (already converted from dollars at this model's price). Undefined = no limit. */
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
 };
 
 export type ToolCtx = { projectId: string; agent: AgentId; messageId: string };

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
+import { providerFor } from "./providers";
+import { activeSeats } from "./settings";
 
 /**
  * API keys and provider clients.
@@ -38,7 +40,8 @@ function fileVals(): Record<string, string> {
   }
 }
 
-export type KeyName = "OPENAI_API_KEY" | "ANTHROPIC_API_KEY";
+/** Name of an environment variable holding an API key, e.g. "ANTHROPIC_API_KEY" (see lib/providers.ts). */
+export type KeyName = string;
 export function apiKey(name: KeyName): string | undefined {
   return fileVals()[name] || process.env[name] || undefined;
 }
@@ -56,31 +59,41 @@ export function keyInfo(name: KeyName) {
 
 const MAX_RETRIES = 3; // SDK-level retries for connection errors, 408/409/429/5xx
 const TIMEOUT_MS = 10 * 60_000;
-const g = globalThis as unknown as { __roomClients?: { openai?: [string, OpenAI]; anthropic?: [string, Anthropic]; gen: number } };
-const clients = (g.__roomClients ??= { gen: 0 });
+type Cached = { key: string; client: OpenAI | Anthropic };
+const g = globalThis as unknown as { __roomClients?: { byProvider: Map<string, Cached>; gen: number } };
+const clients = (g.__roomClients ??= { byProvider: new Map(), gen: 0 });
+if (!clients.byProvider) clients.byProvider = new Map();
 
-export function openaiClient(): OpenAI | null {
-  const k = apiKey("OPENAI_API_KEY");
+function cached<T extends OpenAI | Anthropic>(providerId: string, make: (key: string) => T): T | null {
+  const p = providerFor(providerId);
+  if (!p) return null;
+  const k = apiKey(p.keyEnv);
   if (!k) return null;
-  if (!clients.openai || clients.openai[0] !== k) clients.openai = [k, new OpenAI({ apiKey: k, maxRetries: MAX_RETRIES, timeout: TIMEOUT_MS })];
-  return clients.openai[1];
+  const c = clients.byProvider.get(providerId);
+  if (c && c.key === k) return c.client as T;
+  const client = make(k);
+  clients.byProvider.set(providerId, { key: k, client });
+  return client;
 }
+/** OpenAI SDK client for any provider that speaks the OpenAI API (OpenAI itself, xAI, Gemini, …). */
+export function openaiCompatClient(providerId: string): OpenAI | null {
+  const p = providerFor(providerId);
+  return cached(providerId, (k) => new OpenAI({ apiKey: k, maxRetries: MAX_RETRIES, timeout: TIMEOUT_MS, ...(p?.baseURL ? { baseURL: p.baseURL } : {}) }));
+}
+export const openaiClient = () => openaiCompatClient("openai");
 export function anthropicClient(): Anthropic | null {
-  const k = apiKey("ANTHROPIC_API_KEY");
-  if (!k) return null;
-  if (!clients.anthropic || clients.anthropic[0] !== k) clients.anthropic = [k, new Anthropic({ apiKey: k, maxRetries: MAX_RETRIES, timeout: TIMEOUT_MS })];
-  return clients.anthropic[1];
+  return cached("anthropic", (k) => new Anthropic({ apiKey: k, maxRetries: MAX_RETRIES, timeout: TIMEOUT_MS }));
 }
 /** Drop cached clients and the .env.local cache so the next call re-reads keys and opens fresh connections. */
 export function resetClients() {
-  clients.openai = undefined;
-  clients.anthropic = undefined;
+  clients.byProvider.clear();
   clients.gen++;
   fileCache = null;
 }
 
-/** Cheap, free connectivity + auth check (lists models). */
-export async function probe(): Promise<Record<"chatgpt" | "claude", { ok: boolean; error?: string; ms: number }>> {
+export type ProbeResult = { ok: boolean; error?: string; ms: number };
+/** Cheap, free connectivity + auth check (lists models) for each AI that is on. Keyed by seat id. */
+export async function probe(): Promise<Record<string, ProbeResult>> {
   const run = async (fn: () => Promise<unknown>) => {
     const t = Date.now();
     try {
@@ -90,11 +103,26 @@ export async function probe(): Promise<Record<"chatgpt" | "claude", { ok: boolea
       return { ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - t };
     }
   };
-  const [chatgpt, claude] = await Promise.all([
-    run(async () => { const c = openaiClient(); if (!c) throw new Error("OPENAI_API_KEY is not set in .env.local"); await c.models.list(); }),
-    run(async () => { const c = anthropicClient(); if (!c) throw new Error("ANTHROPIC_API_KEY is not set in .env.local"); await c.models.list({ limit: 1 }); }),
-  ]);
-  return { chatgpt, claude };
+  const byProvider = new Map<string, Promise<ProbeResult>>();
+  const check = (providerId: string) => {
+    const p = providerFor(providerId);
+    if (!p) return Promise.resolve({ ok: false, error: `unknown provider ${providerId}`, ms: 0 });
+    if (!byProvider.has(providerId)) byProvider.set(providerId, run(async () => {
+      if (p.kind === "anthropic") { const c = anthropicClient(); if (!c) throw new Error(`${p.keyEnv} is not set in .env.local`); await c.models.list({ limit: 1 }); }
+      else { const c = openaiCompatClient(providerId); if (!c) throw new Error(`${p.keyEnv} is not set in .env.local`); await c.models.list(); }
+    }));
+    return byProvider.get(providerId)!;
+  };
+  const out: Record<string, ProbeResult> = {};
+  await Promise.all(activeSeats().map(async (s) => { out[s.id] = await check(s.provider); }));
+  return out;
+}
+
+/** keyInfo for every AI that is on, keyed by seat id. */
+export function seatKeys(): Record<string, ReturnType<typeof keyInfo> & { keyEnv: string }> {
+  const out: Record<string, ReturnType<typeof keyInfo> & { keyEnv: string }> = {};
+  for (const s of activeSeats()) { const p = providerFor(s.provider); if (p) out[s.id] = { ...keyInfo(p.keyEnv), keyEnv: p.keyEnv }; }
+  return out;
 }
 
 let warned = false;
@@ -102,9 +130,10 @@ let warned = false;
 export function warnShadowedKeys() {
   if (warned) return;
   warned = true;
-  for (const n of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"] as KeyName[]) {
+  const names = new Set(activeSeats().map((s) => providerFor(s.provider)?.keyEnv).filter(Boolean) as string[]);
+  for (const n of names) {
     const i = keyInfo(n);
-    if (i.shadowed) console.warn(`[room] ${new Date().toISOString()} ${n}: Windows environment variable differs from .env.local — using .env.local (${i.tail}).`);
+    if (i.shadowed) console.warn(`[room] ${new Date().toISOString()} ${n}: Windows environment variable differs from .env.local — using .env.local.`);
     if (!i.set) console.warn(`[room] ${new Date().toISOString()} ${n} is not set.`);
   }
 }

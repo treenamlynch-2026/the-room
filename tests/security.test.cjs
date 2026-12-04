@@ -6,13 +6,27 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 const root = path.resolve(__dirname,'..');
+/** Project .ts files that aren't stubbed are loaded once and shared (settings, providers, …). */
+const autoLoaded = new Map();
+function localTs(from, n) {
+  const rel = n.startsWith('@/') ? n.slice(2) : (n.startsWith('./') || n.startsWith('../')) ? path.join(path.dirname(from), n) : null;
+  if (!rel) return null;
+  for (const f of [rel + '.ts', path.join(rel, 'index.ts')]) if (fs.existsSync(path.join(root, f))) return f;
+  return null;
+}
 function load(file, stubs = {}) {
   const module = {exports:{}};
   const source = ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}
   }).outputText;
-  vm.runInNewContext(source,{module,exports:module.exports,require:n=> n in stubs ? stubs[n] : require(n),
-    process,Buffer,Response,Request,URL,AbortSignal,AbortController,console,setTimeout,clearTimeout,atob}, {filename:file});
+  const req = (n) => {
+    if (n in stubs) return stubs[n];
+    const f = localTs(file, n);
+    if (!f) return require(n);
+    if (!autoLoaded.has(f)) autoLoaded.set(f, load(f));
+    return autoLoaded.get(f);
+  };
+  vm.runInNewContext(source,{module,exports:module.exports,require:req,process,Buffer,Response,Request,URL,AbortSignal,AbortController,console,setTimeout,clearTimeout,atob},{filename:file});
   return module.exports;
 }
 const {requestProblem} = load('lib/request-security.ts');

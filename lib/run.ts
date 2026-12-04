@@ -1,4 +1,5 @@
-import { adapters } from "./agents/adapters";
+import { adapterFor } from "./agents/adapters";
+import { estimateInputTokens, replyLimits, sessionSpend } from "./limits";
 import { buildRequest } from "./context";
 import { applyDirectives } from "./directives";
 import { getMessage, getProject, insertMessage, listMessages, updateMessage } from "./db";
@@ -40,6 +41,7 @@ export function runAgents(projectId: string, trigger: Message, jobs: Job[], mode
       const history = all.slice(0, all.findIndex((m) => m.id === trigger.id) + 1);
       const project = getProject(projectId)!;
       const requested = jobs.map((j) => j.agent);
+      const spentAtStart = sessionSpend().usd;
 
       await Promise.all(jobs.map(async (job) => {
         const ac = new AbortController();
@@ -59,11 +61,21 @@ export function runAgents(projectId: string, trigger: Message, jobs: Job[], mode
         req.toolCtx = { projectId, agent: job.agent, messageId: msg.id };
         let text = "", lastSave = Date.now(), ended = false;
         try {
+          // Spending/size limits from Options: refuse up front, or cap this reply's input and output.
+          const lim = replyLimits(model, estimateInputTokens(req), spentAtStart, jobs.length);
+          if (lim.block) {
+            log(job.agent, msg.id, `blocked by limits: ${lim.block}`);
+            updateMessage(msg.id, { content: "", status: "error", error: lim.block });
+            emit({ type: "status", id: msg.id, status: "error", error: lim.block });
+            ended = true;
+            return;
+          }
+          req.maxInputTokens = lim.maxInputTokens; req.maxOutputTokens = lim.maxOutputTokens;
           // Transient failures (dropped connection, 429, 5xx, overloaded) are retried with exponential backoff
           // instead of surfacing immediately. Partial text from a failed attempt is discarded and the reply restarts.
           for (let attempt = 0; attempt < MAX_ATTEMPTS && !ended && !ac.signal.aborted; attempt++) {
             let retry: string | null = null;
-            for await (const ev of adapters[job.agent].send(req)) {
+            for await (const ev of adapterFor(job.agent).send(req)) {
               if (ev.type === "delta") {
                 text += ev.text;
                 emit({ type: "delta", id: msg.id, text: ev.text });
